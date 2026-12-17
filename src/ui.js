@@ -1,118 +1,62 @@
-const $ = (s) => document.querySelector(s);
+// Вспомогательные функции для интерфейса.
+import { TZ } from "./config.js";
 
-export const esc = (v) =>
-  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-
-export const fmtDate = (ts) =>
-  ts ? new Date(ts).toLocaleDateString("ru-RU", { day: "numeric", month: "short" }) : "";
-
-export async function hashPin(pin) {
-  const text = "dm-salt:" + pin;
-  if (globalThis.crypto?.subtle) {
-    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  }
-  let h = 5381;
-  for (const ch of text) h = ((h << 5) + h + ch.charCodeAt(0)) >>> 0;
-  return "x" + h;
+// Защита от подстановки HTML в текст
+export function esc(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
-let toastTimer;
-export function toast(msg) {
-  const el = $("#toast");
-  el.textContent = msg;
-  el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
+// Время Челябинска = UTC+5 (без перехода на летнее время)
+const OFFSET_MS = 5 * 60 * 60 * 1000;
+
+// Миллисекунды -> строка для поля datetime-local (по Челябинску)
+export function toChelInput(ts) {
+  if (!ts) return "";
+  return new Date(ts + OFFSET_MS).toISOString().slice(0, 16);
 }
 
-/**
- * Окно с формой.
- * fields: [{ name, label, type, value, placeholder, options, min, max }]
- * onSubmit(values) может вернуть строку — это текст ошибки, окно останется открытым.
- */
-export function openModal({ title, text = "", fields = [], submit = "Сохранить", cancel = "Отмена", danger = false, onSubmit }) {
-  const root = $("#modal-root");
-  const inputs = fields.map((f) => {
-    const id = "f_" + f.name;
-    let control;
-    if (f.type === "select") {
-      control = `<select id="${id}" name="${f.name}">${f.options.map((o) =>
-        `<option value="${esc(o.value)}"${o.value === f.value ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`;
-    } else {
-      const num = f.type === "number";
-      control = `<input id="${id}" name="${f.name}" type="${num ? "number" : f.type || "text"}"
-        ${num ? 'inputmode="numeric"' : ""} ${f.type === "password" ? 'inputmode="numeric" autocomplete="off"' : ""}
-        ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""}
-        ${f.maxlength ? `maxlength="${f.maxlength}"` : ""}
-        value="${esc(f.value ?? "")}" placeholder="${esc(f.placeholder ?? "")}" autocomplete="off" />`;
-    }
-    return `<label class="field"><span>${esc(f.label)}</span>${control}</label>`;
-  }).join("");
-
-  root.innerHTML = `
-    <div class="backdrop" data-close>
-      <form class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-        <h2>${esc(title)}</h2>
-        ${text ? `<p class="modal-text">${esc(text)}</p>` : ""}
-        ${inputs}
-        <p class="form-error" hidden></p>
-        <div class="modal-actions">
-          <button type="button" class="btn ghost" data-close>${esc(cancel)}</button>
-          <button type="submit" class="btn ${danger ? "danger" : ""}">${esc(submit)}</button>
-        </div>
-      </form>
-    </div>`;
-
-  const close = () => { root.innerHTML = ""; };
-  const form = root.querySelector("form");
-  const errEl = root.querySelector(".form-error");
-  root.querySelector(".backdrop").addEventListener("click", (e) => {
-    if (e.target.hasAttribute("data-close")) close();
-  });
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const values = Object.fromEntries(new FormData(form).entries());
-    errEl.hidden = true;
-    const btn = form.querySelector('button[type="submit"]');
-    btn.disabled = true;
-    try {
-      const err = await onSubmit?.(values);
-      if (err) { errEl.textContent = err; errEl.hidden = false; btn.disabled = false; return; }
-      close();
-    } catch (ex) {
-      errEl.textContent = "Не получилось. Проверь интернет и попробуй ещё раз.";
-      errEl.hidden = false;
-      btn.disabled = false;
-    }
-  });
-  root.querySelector("input,select")?.focus();
-  return close;
+// Строка из поля datetime-local (по Челябинску) -> миллисекунды
+export function fromChelInput(str) {
+  if (!str) return null;
+  const ms = Date.parse(str + ":00+05:00");
+  return Number.isNaN(ms) ? null : ms;
 }
 
-export function confirmDialog(title, text, { ok = "Да", danger = false } = {}) {
-  return new Promise((resolve) => {
-    let answered = false;
-    openModal({
-      title, text, submit: ok, cancel: "Нет", danger,
-      onSubmit: () => { answered = true; resolve(true); },
-    });
-    const root = $("#modal-root");
-    // закрытие без подтверждения = «нет»
-    const obs = new MutationObserver(() => {
-      if (!root.firstChild) { obs.disconnect(); if (!answered) resolve(false); }
-    });
-    obs.observe(root, { childList: true });
-  });
+// Красивая дата и время по Челябинску
+export function fmtDateTime(ts) {
+  if (!ts) return "";
+  return new Intl.DateTimeFormat("ru-RU", {
+    timeZone: TZ,
+    day: "numeric",
+    month: "long",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(ts));
 }
 
-export function startSnow() {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const box = $("#snow");
-  box.innerHTML = Array.from({ length: 28 }, () => {
-    const size = 4 + Math.random() * 8;
-    return `<i style="left:${Math.random() * 100}%;width:${size}px;height:${size}px;
-      animation-duration:${9 + Math.random() * 12}s;animation-delay:${-Math.random() * 20}s;
-      opacity:${0.15 + Math.random() * 0.35}"></i>`;
-  }).join("");
+// Обратный отсчёт: "3 д 04:05:06"
+export function fmtCountdown(ms) {
+  if (!ms || ms < 0) ms = 0;
+  const total = Math.floor(ms / 1000);
+  const days = Math.floor(total / 86400);
+  const h = Math.floor((total % 86400) / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const p = (n) => String(n).padStart(2, "0");
+  const time = `${p(h)}:${p(m)}:${p(s)}`;
+  return days > 0 ? `${days} д ${time}` : time;
+}
+
+// Короткое всплывающее сообщение внизу экрана
+export function toast(text) {
+  const t = document.createElement("div");
+  t.className = "toast";
+  t.textContent = text;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2800);
 }
