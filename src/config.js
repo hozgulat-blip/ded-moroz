@@ -1,9 +1,5 @@
-// ─────────────────────────────────────────────────────────────
-//  НАСТРОЙКИ FIREBASE
-//  Пока поля пустые, приложение работает в ДЕМО-режиме:
-//  данные хранятся только на этом устройстве и сёстрам не видны.
-//  Как заполнить — см. README.md, шаг 1.
-// ─────────────────────────────────────────────────────────────
+// Настройки приложения «Дед Мороз»
+
 export const firebaseConfig = {
   apiKey: "AIzaSyCXYO8ti5iLFTU7UDoHh9oSk4c94gaAocA",
   authDomain: "ded-moroz-ec556.firebaseapp.com",
@@ -13,22 +9,30 @@ export const firebaseConfig = {
   appId: "1:17026560373:web:039e06616620848e39633c",
 };
 
-// Сёстры (id нельзя менять после запуска, имя — можно в любой момент)
+// Все времена в приложении считаются по Челябинску (UTC+5)
+export const TZ = "Asia/Yekaterinburg";
+
+// Аккаунт Деда Мороза
+export const SANTA = {
+  email: "ded@dedmoroz.app",
+  name: "Дед Мороз",
+};
+
+// Сёстры
 export const SISTERS = [
-  { id: "dasha", name: "Даша", emoji: "❄️" },
-  { id: "veronika", name: "Вероника", emoji: "⭐" },
+  { id: "dasha", name: "Даша", email: "dasha@dedmoroz.app" },
+  { id: "veronika", name: "Вероника", email: "veronika@dedmoroz.app" },
 ];
 
-// Примеры, которые создаются при первом запуске Деда Мороза.
-// Потом всё это можно менять и удалять прямо в приложении.
+// Примеры заданий (создаются один раз при первом входе Деда Мороза)
 export const EXAMPLE_TASKS = [
-  { title: "Помыть посуду", reward: 5 },
-  { title: "Убраться в комнате", reward: 10 },
-  { title: "Вынести мусор", reward: 3 },
+  { title: "Помыть посуду", description: "Вымыть всю посуду после ужина", reward: 5, emoji: "🍽️" },
+  { title: "Убраться в комнате", description: "Пыль, пол, порядок на столе", reward: 10, emoji: "🧹" },
+  { title: "Вынести мусор", description: "Вынести все пакеты с мусором", reward: 3, emoji: "🗑️" },
 ];
+
+// Примеры подарков (создаются один раз при первом входе Деда Мороза)
 export const EXAMPLE_GIFTS = [
-  { emoji: "🍫", title: "Шоколадка", price: 10 },
-  { emoji: "🍿", title: "Вечер кино с попкорном", price: 25 },
-  { emoji: "🍕", title: "Выбор ужина", price: 30 },
-  { emoji: "☕", title: "Поход в кафе", price: 50 },
+  { title: "Шоколадка", description: "Любимая плитка шоколада", price: 20, emoji: "🍫" },
+  { title: "Поход в кино", description: "Билеты в кино на двоих", price: 100, emoji: "🎬" },
 ];
