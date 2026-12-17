@@ -1,9 +1,117 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Доступ только у тех, кто вошёл через приложение (анонимный вход).
-    match /{document=**} {
-      allow read, write: if request.auth != null;
+
+    // ---------- Кто есть кто ----------
+    function email() {
+      return request.auth.token.email;
+    }
+    function isSanta() {
+      return request.auth != null && email() == 'ded@dedmoroz.app';
+    }
+    function isSister() {
+      return request.auth != null &&
+        (email() == 'dasha@dedmoroz.app' || email() == 'veronika@dedmoroz.app');
+    }
+    function myId() {
+      return email() == 'dasha@dedmoroz.app' ? 'dasha' : 'veronika';
+    }
+    function isUser() {
+      return isSanta() || isSister();
+    }
+
+    // ---------- Магазин открыт? (по серверному времени) ----------
+    function shopOpen() {
+      let s = get(/databases/$(database)/documents/config/shop).data;
+      return s.get('open', false) == true ||
+        (s.get('opensAt', null) != null && request.time.toMillis() >= s.get('opensAt', 0));
+    }
+
+    // ---------- Проверка заказа сестры ----------
+    function orderOk() {
+      let d = request.resource.data;
+      let uref = /databases/$(database)/documents/users/$(myId());
+      let sref = /databases/$(database)/documents/giftSecrets/$(d.giftId);
+      return d.keys().hasOnly(['userId', 'giftId', 'title', 'emoji', 'price', 'status', 'createdAt'])
+        && d.keys().hasAll(['userId', 'giftId', 'title', 'emoji', 'price', 'status', 'createdAt'])
+        && d.userId == myId()
+        && d.status == 'new'
+        && d.giftId is string
+        && shopOpen()
+        && exists(sref)
+        && get(sref).data.ownerId in ['all', myId()]
+        && d.price == get(sref).data.price
+        && d.title == get(sref).data.title
+        && d.emoji == get(sref).data.emoji
+        && d.price > 0
+        && getAfter(uref).data.balance >= 0
+        && getAfter(uref).data.balance == get(uref).data.balance - d.price;
+    }
+
+    // ---------- Настройки (таймер магазина) ----------
+    match /config/{id} {
+      allow read: if isUser();
+      allow write: if isSanta();
+    }
+
+    // ---------- Сёстры и баланс ----------
+    match /users/{id} {
+      allow read: if isSanta() || (isSister() && myId() == id);
+      allow write: if isSanta();
+      // Сестра может только уменьшить свой баланс (при заказе подарка)
+      allow update: if isSister() && myId() == id
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance'])
+        && request.resource.data.balance is number
+        && request.resource.data.balance >= 0
+        && request.resource.data.balance < resource.data.balance;
+    }
+
+    // ---------- Задания ----------
+    match /tasks/{id} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow write: if isSanta();
+      // Сестра может только отметить своё открытое задание как выполненное
+      allow update: if isSister() && resource.data.userId == myId()
+        && resource.data.status == 'open'
+        && request.resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'submittedAt']);
+    }
+
+    // ---------- Подарки: публичная часть (только цена) ----------
+    match /gifts/{id} {
+      allow read: if isUser();
+      allow write: if isSanta();
+    }
+
+    // ---------- Подарки: названия и картинки (только когда магазин открыт) ----------
+    match /giftSecrets/{id} {
+      allow read: if isSanta()
+        || (isSister() && shopOpen()
+            && (resource.data.ownerId == 'all' || resource.data.ownerId == myId()));
+      allow write: if isSanta();
+    }
+
+    // ---------- Заказы ----------
+    match /orders/{id} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow write: if isSanta();
+      allow create: if isSister() && orderOk();
+    }
+
+    // ---------- Идеи подарков ----------
+    match /ideas/{id} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow write: if isSanta();
+      allow create: if isSister()
+        && request.resource.data.keys().hasOnly(['userId', 'title', 'description', 'status', 'createdAt'])
+        && request.resource.data.userId == myId()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 80
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 500
+        && request.resource.data.createdAt is number;
     }
   }
 }
