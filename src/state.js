@@ -1,14 +1,31 @@
+// Общее состояние приложения: одно место, где хранятся все данные.
+// Когда данные меняются, экран перерисовывается.
+
 export const state = {
-  config: [], users: [], tasks: [], gifts: [], orders: [],
-  loaded: {},          // какие коллекции уже пришли
-  session: null,       // { role: "sister", userId } | { role: "santa" }
-  tab: null,
-  demo: false,
-  slow: false,         // долго нет данных
-  fatal: null,         // текст критической ошибки
+  ready: false,      // закончилась ли проверка входа
+  user: null,        // { role: "santa" | "sister", id, name, email }
+  tab: null,         // текущая вкладка
+  shop: { open: false, opensAt: null, openedAt: null },
+  users: [],         // сёстры и их баланс
+  tasks: [],
+  gifts: [],         // публичные данные подарков (цена)
+  giftSecrets: [],   // названия и картинки подарков (видны после открытия магазина)
+  orders: [],
+  ideas: [],
+  modal: null,       // открытое окно
+  error: "",
 };
 
-export const isSetUp = () => state.config.some((c) => c.id === "app");
-export const allLoaded = () =>
-  ["config", "users", "tasks", "gifts", "orders"].every((c) => state.loaded[c]);
-export const userById = (id) => state.users.find((u) => u.id === id);
+const listeners = new Set();
+
+// Подписаться на изменения. Возвращает функцию отписки.
+export function subscribe(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+// Изменить состояние и уведомить всех подписчиков.
+export function setState(patch) {
+  Object.assign(state, patch);
+  listeners.forEach((fn) => fn(state));
+}
