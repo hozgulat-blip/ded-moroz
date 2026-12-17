@@ -1,0 +1,8 @@
+{
+  "appId": "com.family.dedmoroz",
+  "appName": "Дед Мороз",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#0b1d3a"
+  }
+}
