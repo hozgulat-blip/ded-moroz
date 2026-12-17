@@ -1,244 +1,583 @@
-import { state, isSetUp, allLoaded, userById } from "./state.js";
-import { esc, fmtDate } from "./ui.js";
+// Все экраны и окна приложения. Здесь только внешний вид (HTML),
+// логика нажатий находится в main.js.
 import { SISTERS } from "./config.js";
+import { esc, toChelInput, fmtDateTime, fmtCountdown } from "./ui.js";
 
-const sisterName = (id) => userById(id)?.name || SISTERS.find((s) => s.id === id)?.name || "—";
-const byNew = (a, b) => (b.createdAt || 0) - (a.createdAt || 0);
+// ---------- Мелочи ----------
 
-/* ───────── общие куски ───────── */
+const nameOf = (id) => (SISTERS.find((x) => x.id === id) || {}).name || id || "";
 
-function shell({ title, subtitle, chip = "", tabs, content }) {
-  return `
-    <header class="top">
-      <div class="grow"><div class="hello">${title}</div><div class="muted">${subtitle}</div></div>
-      ${chip}
-      <button class="icon-btn txt" data-action="logout">Выйти</button>
-    </header>
-    <div class="content" id="content">${content}</div>
-    <nav class="tabs">${tabs.map((t) => `
-      <button class="${state.tab === t.id ? "on" : ""}" data-action="tab" data-tab="${t.id}">
-        <span class="ti">${t.icon}</span>${t.label}${t.badge ? `<b class="badge">${t.badge}</b>` : ""}
-      </button>`).join("")}</nav>`;
+function button(label, action, attrs, cls) {
+  return `<button class="btn ${cls || ""}" data-action="${action}" ${attrs || ""}>${label}</button>`;
 }
 
-const empty = (text) => `<p class="empty">${text}</p>`;
-const section = (title, body) => `<h2 class="sec">${title}</h2>${body}`;
-
-/* ───────── служебные экраны ───────── */
-
-export function loadingView() {
-  if (state.fatal) {
-    return `<main class="center"><div class="logo">⚠️</div><h1>Что-то пошло не так</h1>
-      <p class="sub">${esc(state.fatal)}</p>
-      <button class="btn" data-action="reload">Попробовать снова</button></main>`;
-  }
-  return `<main class="center"><div class="logo spin">❄️</div><h1>Загружаю…</h1>
-    ${state.slow ? `<p class="sub">Долго нет ответа. Проверь интернет — как только он появится, всё загрузится само.</p>` : ""}
-  </main>`;
+function idAttr(id) {
+  return `data-id="${esc(id)}"`;
 }
 
-export function loginView() {
-  return `<main class="center login">
-    <div class="logo">❄️</div>
-    <h1>Почта Деда Мороза</h1>
-    <p class="sub">Выполняй задания, копи снежинки и заказывай подарки</p>
-    <div class="who">
-      ${SISTERS.map((s) => `<button class="big" data-action="login-sister" data-id="${s.id}">
-        <span>${s.emoji}</span>${esc(userById(s.id)?.name || s.name)}</button>`).join("")}
-      <button class="big santa" data-action="login-santa"><span>🎅</span>Я — Дед Мороз</button>
-    </div>
-    ${state.demo ? `<p class="demo">Демо-режим: база Firebase не подключена, данные хранятся только на этом устройстве.</p>` : ""}
-  </main>`;
+function tabs(s, list) {
+  return `<nav class="tabs">${list
+    .map(
+      ([id, label, badge]) =>
+        `<button class="tab ${s.tab === id ? "active" : ""}" data-action="tab" data-tab="${id}">${label}${
+          badge ? `<span class="dot">${badge}</span>` : ""
+        }</button>`
+    )
+    .join("")}</nav>`;
 }
 
-/* ───────── сестра ───────── */
-
-export function sisterView() {
-  const uid = state.session.userId;
-  const me = userById(uid);
-  const balance = me?.balance ?? 0;
-  const tab = state.tab || "tasks";
-  const readyOrders = state.orders.filter((o) => o.userId === uid && o.status === "ready").length;
-
-  let content;
-  if (tab === "shop") content = sisterShop(balance);
-  else if (tab === "orders") content = sisterOrders(uid);
-  else content = sisterTasks(uid);
-
-  return shell({
-    title: `Привет, ${esc(me?.name || "")}!`,
-    subtitle: "Что сегодня сделаем?",
-    chip: `<div class="chip gold big-chip" aria-label="Баланс">❄ ${balance}</div>`,
-    tabs: [
-      { id: "tasks", icon: "📝", label: "Задания" },
-      { id: "shop", icon: "🎁", label: "Магазин" },
-      { id: "orders", icon: "📦", label: "Заказы", badge: readyOrders || "" },
-    ],
-    content,
-  });
+function empty(text) {
+  return `<div class="empty">${esc(text)}</div>`;
 }
 
-function sisterTasks(uid) {
-  const mine = state.tasks.filter((t) => t.userId === uid);
-  const open = mine.filter((t) => t.status === "open").sort(byNew);
-  const pending = mine.filter((t) => t.status === "pending").sort(byNew);
-  const done = mine.filter((t) => t.status === "done").sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 5);
-
-  const card = (t, action) => `
-    <article class="card row">
-      <div class="grow"><h3>${esc(t.title)}</h3>
-        ${t.returned && t.status === "open" ? `<p class="note">Дед Мороз вернул задание — доделай 🙂</p>` : ""}
-        ${t.status === "done" ? `<p class="muted">${fmtDate(t.doneAt)}</p>` : ""}
-      </div>
-      <span class="chip gold">+${t.reward} ❄</span>${action}
-    </article>`;
-
-  return [
-    section("Нужно сделать", open.length
-      ? open.map((t) => card(t, `<button class="btn" data-action="task-done" data-id="${t.id}">Готово</button>`)).join("")
-      : empty("Пока заданий нет. Загляни позже — Дед Мороз что-нибудь придумает 🎅")),
-    pending.length ? section("Дед Мороз проверяет", pending.map((t) => card(t, `<span class="status wait">⏳</span>`)).join("")) : "",
-    done.length ? section("Выполнено", done.map((t) => card(t, `<span class="status ok">✓</span>`)).join("")) : "",
-  ].join("");
+function section(title, inner) {
+  return `<h3 class="section-title">${esc(title)}</h3>${inner}`;
 }
 
-function sisterShop(balance) {
-  const gifts = [...state.gifts].sort((a, b) => a.price - b.price);
-  if (!gifts.length) return empty("Дед Мороз ещё не выложил подарки 🎅");
-  return `<div class="grid">${gifts.map((g) => {
-    const can = balance >= g.price;
-    return `<article class="card gift">
-      <div class="emoji">${esc(g.emoji || "🎁")}</div>
-      <h3>${esc(g.title)}</h3>
-      <div class="chip gold">${g.price} ❄</div>
-      <button class="btn ${can ? "" : "off"}" data-action="shop-order" data-id="${g.id}" ${can ? "" : "disabled"}>
-        ${can ? "Заказать" : `Не хватает ${g.price - balance} ❄`}</button>
-    </article>`;
-  }).join("")}</div>`;
-}
+const TASK_ORDER = { open: 0, pending: 1, done: 2 };
 
-const ORDER_STATUS = {
-  new: ["⏳", "Дед Мороз получил заказ"],
-  ready: ["🎁", "Готово — забирай!"],
-  delivered: ["✓", "Получено"],
-  cancelled: ["↩", "Отменён, снежинки вернулись"],
+const ORDER_LABEL = {
+  new: "Ждёт Деда Мороза",
+  ready: "Готов к выдаче",
+  delivered: "Вручён",
+  cancelled: "Отменён, снежинки возвращены",
 };
 
-function sisterOrders(uid) {
-  const mine = state.orders.filter((o) => o.userId === uid).sort(byNew);
-  if (!mine.length) return empty("Заказов пока нет. Загляни в магазин 🎁");
-  return mine.map((o) => {
-    const [icon, text] = ORDER_STATUS[o.status] || ["", ""];
-    return `<article class="card row">
-      <div class="emoji sm">${esc(o.emoji || "🎁")}</div>
-      <div class="grow"><h3>${esc(o.title)}</h3><p class="muted">${fmtDate(o.createdAt)} · ${icon} ${text}</p></div>
-      <span class="chip">${o.price} ❄</span></article>`;
-  }).join("");
+// ---------- Главная функция ----------
+
+export function renderApp(s) {
+  if (!s.ready) return `<div class="center muted">Загрузка…</div>`;
+  if (!s.user) return renderLogin();
+  return s.user.role === "santa" ? renderSanta(s) : renderSister(s);
 }
 
-/* ───────── Дед Мороз ───────── */
+// ---------- Вход ----------
 
-export function santaView() {
-  const pendingTasks = state.tasks.filter((t) => t.status === "pending");
-  const activeOrders = state.orders.filter((o) => o.status === "new" || o.status === "ready");
-  const tab = state.tab || "review";
-
-  let content;
-  if (tab === "tasks") content = santaTasks();
-  else if (tab === "gifts") content = santaGifts();
-  else if (tab === "sisters") content = santaSisters();
-  else content = santaReview(pendingTasks, activeOrders);
-
-  return shell({
-    title: "Дед Мороз 🎅",
-    subtitle: "Мастерская",
-    tabs: [
-      { id: "review", icon: "✅", label: "Проверка", badge: pendingTasks.length + state.orders.filter((o) => o.status === "new").length || "" },
-      { id: "tasks", icon: "📝", label: "Задания" },
-      { id: "gifts", icon: "🎁", label: "Подарки" },
-      { id: "sisters", icon: "👧", label: "Сёстры" },
-    ],
-    content,
-  });
+function renderLogin() {
+  const sisters = SISTERS.map((x) =>
+    button(`❄ ${esc(x.name)}`, "login-as", `data-who="${x.id}"`, "primary big")
+  ).join("");
+  return `<div class="login">
+    <div class="logo">🎄</div>
+    <h1>Дед Мороз</h1>
+    <p class="muted">Кто заходит?</p>
+    ${sisters}
+    ${button("🎅 Дед Мороз", "login-as", 'data-who="santa"', "ghost big")}
+  </div>`;
 }
 
-function santaReview(pendingTasks, activeOrders) {
-  const taskCards = pendingTasks.sort(byNew).map((t) => `
-    <article class="card">
-      <div class="row"><div class="grow"><h3>${esc(t.title)}</h3><p class="muted">${esc(sisterName(t.userId))}</p></div>
-        <span class="chip gold">+${t.reward} ❄</span></div>
+// ---------- Сёстры ----------
+
+function renderSister(s) {
+  const me = s.users.find((x) => x.id === s.user.id);
+  const balance = me && typeof me.balance === "number" ? me.balance : 0;
+  const tab = s.tab || "tasks";
+  let body = "";
+  if (tab === "tasks") body = sisterTasks(s);
+  else if (tab === "gifts") body = sisterGifts(s, balance);
+  else body = sisterOrders(s);
+
+  return `<header class="topbar">
+      <div class="who">❄ ${esc(s.user.name)}</div>
+      <div class="balance">${esc(balance)} ❄</div>
+      ${button("Выйти", "logout", "", "ghost small")}
+    </header>
+    ${tabs(s, [
+      ["tasks", "Задания"],
+      ["gifts", "Подарки"],
+      ["orders", "Заказы"],
+    ])}
+    <main class="content">${body}</main>`;
+}
+
+function sisterTasks(s) {
+  const list = [...s.tasks].sort(
+    (a, b) =>
+      (TASK_ORDER[a.status] ?? 9) - (TASK_ORDER[b.status] ?? 9) ||
+      (a.createdAt || 0) - (b.createdAt || 0)
+  );
+  if (!list.length) return empty("Заданий пока нет");
+  return list
+    .map((t) => {
+      let action = "";
+      if (t.status === "open") {
+        action = button("Выполнено", "submit-task", idAttr(t.id), "primary small");
+      } else if (t.status === "pending") {
+        action = `<span class="badge wait">На проверке</span>`;
+      } else {
+        action = `<span class="badge ok">Принято +${esc(t.reward)} ❄</span>`;
+      }
+      return `<div class="card">
+        <div class="emoji">${esc(t.emoji || "⭐")}</div>
+        <div class="info">
+          <div class="title">${esc(t.title)}</div>
+          ${t.description ? `<div class="desc">${esc(t.description)}</div>` : ""}
+          <div class="meta">Награда: ${esc(t.reward)} ❄</div>
+        </div>
+        <div class="side">${action}</div>
+      </div>`;
+    })
+    .join("");
+}
+
+function ideasBlock(s) {
+  const list = [...s.ideas].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const cards = list.length
+    ? list
+        .map((i) => {
+          let st = "";
+          if (i.status === "approved") {
+            st = s.shopOpen
+              ? `<span class="badge ok">Одобрена · ${esc(i.price)} ❄</span>`
+              : `<span class="badge ok">Одобрена</span><div class="meta">Цена появится после открытия магазина</div>`;
+          } else if (i.status === "rejected") {
+            st = `<span class="badge no">Отклонена</span>`;
+          } else {
+            st = `<span class="badge wait">На рассмотрении</span>`;
+          }
+          return `<div class="card">
+            <div class="emoji">💡</div>
+            <div class="info">
+              <div class="title">${esc(i.title)}</div>
+              ${i.description ? `<div class="desc">${esc(i.description)}</div>` : ""}
+            </div>
+            <div class="side">${st}</div>
+          </div>`;
+        })
+        .join("")
+    : empty("Ты ещё не предлагала идей");
+  return (
+    section("Твои идеи подарков", cards) +
+    `<div class="center-btn">${button("💡 Предложить идею подарка", "new-idea", "", "primary")}</div>`
+  );
+}
+
+function sisterGifts(s, balance) {
+  if (!s.shopOpen) {
+    const o = s.shop && s.shop.opensAt;
+    const lock = `<div class="card lock">
+      <div class="emoji">🔒</div>
+      <div class="info">
+        <div class="title">Магазин закрыт</div>
+        ${
+          o
+            ? `<div class="desc">Откроется ${esc(fmtDateTime(o))} (время Челябинска)</div>
+               <div class="countdown" data-countdown="${o}">${esc(fmtCountdown(o - Date.now()))}</div>`
+            : `<div class="desc">Дед Мороз откроет магазин позже</div>`
+        }
+        <div class="meta">Копи снежинки: названия подарков увидишь, когда магазин откроется</div>
+      </div>
+    </div>`;
+    const prices = [...s.gifts].sort((a, b) => (a.price || 0) - (b.price || 0));
+    const cards = prices.length
+      ? prices
+          .map((g) => {
+            const need = (g.price || 0) - balance;
+            return `<div class="card">
+              <div class="emoji">🎁</div>
+              <div class="info">
+                <div class="title">???</div>
+                <div class="meta">${need > 0 ? `Не хватает ${esc(need)} ❄` : "Снежинок хватает"}</div>
+              </div>
+              <div class="side"><div class="price">${esc(g.price)} ❄</div></div>
+            </div>`;
+          })
+          .join("")
+      : empty("Подарков пока нет");
+    return lock + section("Цены подарков", cards) + ideasBlock(s);
+  }
+
+  const list = [...s.giftSecrets].sort((a, b) => (a.price || 0) - (b.price || 0));
+  const cards = list.length
+    ? list
+        .map((g) => {
+          const need = (g.price || 0) - balance;
+          const act =
+            need <= 0
+              ? button("Заказать", "buy", idAttr(g.id), "primary small")
+              : `<button class="btn small" disabled>Не хватает ${esc(need)} ❄</button>`;
+          return `<div class="card">
+            <div class="emoji">${esc(g.emoji || "🎁")}</div>
+            <div class="info">
+              <div class="title">${esc(g.title)}</div>
+              ${g.description ? `<div class="desc">${esc(g.description)}</div>` : ""}
+              ${g.ownerId !== "all" ? `<div class="meta">💡 Твоя идея</div>` : ""}
+            </div>
+            <div class="side"><div class="price">${esc(g.price)} ❄</div>${act}</div>
+          </div>`;
+        })
+        .join("")
+    : empty("Подарков пока нет");
+  return (
+    `<div class="card banner"><div class="emoji">🎄</div><div class="info"><div class="title">Магазин открыт!</div><div class="desc">Выбирай подарок и заказывай за снежинки</div></div></div>` +
+    cards +
+    ideasBlock(s)
+  );
+}
+
+function sisterOrders(s) {
+  const list = [...s.orders].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  if (!list.length) return empty("Заказов пока нет");
+  return list
+    .map(
+      (o) => `<div class="card">
+        <div class="emoji">${esc(o.emoji || "🎁")}</div>
+        <div class="info">
+          <div class="title">${esc(o.title)}</div>
+          <div class="meta">${esc(fmtDateTime(o.createdAt))}</div>
+        </div>
+        <div class="side">
+          <div class="price">${esc(o.price)} ❄</div>
+          <span class="badge ${o.status === "cancelled" ? "no" : o.status === "delivered" ? "ok" : "wait"}">${esc(
+            ORDER_LABEL[o.status] || o.status
+          )}</span>
+        </div>
+      </div>`
+    )
+    .join("");
+}
+
+// ---------- Дед Мороз ----------
+
+function renderSanta(s) {
+  const pendingTasks = s.tasks.filter((t) => t.status === "pending");
+  const pendingIdeas = s.ideas.filter((i) => i.status === "pending");
+  const newOrders = s.orders.filter((o) => o.status === "new");
+  const badge = pendingTasks.length + pendingIdeas.length + newOrders.length;
+
+  const tab = s.tab || "check";
+  let body = "";
+  if (tab === "check") body = santaCheck(s);
+  else if (tab === "tasks") body = santaTasks(s);
+  else if (tab === "gifts") body = santaGifts(s);
+  else body = santaSisters(s);
+
+  return `<header class="topbar">
+      <div class="who">🎅 Дед Мороз</div>
+      ${button("Выйти", "logout", "", "ghost small")}
+    </header>
+    ${tabs(s, [
+      ["check", "Проверка", badge],
+      ["tasks", "Задания"],
+      ["gifts", "Подарки"],
+      ["sisters", "Сёстры"],
+    ])}
+    <main class="content">${body}</main>`;
+}
+
+function santaCheck(s) {
+  const tasks = s.tasks
+    .filter((t) => t.status === "pending")
+    .sort((a, b) => (a.submittedAt || 0) - (b.submittedAt || 0));
+  const ideas = s.ideas
+    .filter((i) => i.status === "pending")
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  const orders = s.orders
+    .filter((o) => o.status === "new" || o.status === "ready")
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+  const taskCards = tasks.length
+    ? tasks
+        .map(
+          (t) => `<div class="card">
+            <div class="emoji">${esc(t.emoji || "⭐")}</div>
+            <div class="info">
+              <div class="title">${esc(t.title)}</div>
+              <div class="meta">${esc(nameOf(t.userId))} · награда ${esc(t.reward)} ❄</div>
+              ${t.description ? `<div class="desc">${esc(t.description)}</div>` : ""}
+            </div>
+            <div class="side">
+              ${button("Принять", "approve-task", idAttr(t.id), "primary small")}
+              ${button("Вернуть", "return-task", idAttr(t.id), "ghost small")}
+            </div>
+          </div>`
+        )
+        .join("")
+    : empty("Нет заданий на проверке");
+
+  const ideaCards = ideas.length
+    ? ideas
+        .map(
+          (i) => `<div class="card">
+            <div class="emoji">💡</div>
+            <div class="info">
+              <div class="title">${esc(i.title)}</div>
+              <div class="meta">Идея от: ${esc(nameOf(i.userId))}</div>
+              ${i.description ? `<div class="desc">${esc(i.description)}</div>` : ""}
+            </div>
+            <div class="side">
+              ${button("Одобрить", "approve-idea", idAttr(i.id), "primary small")}
+              ${button("Отклонить", "reject-idea", idAttr(i.id), "ghost small")}
+            </div>
+          </div>`
+        )
+        .join("")
+    : empty("Нет новых идей");
+
+  const orderCards = orders.length
+    ? orders
+        .map(
+          (o) => `<div class="card">
+            <div class="emoji">${esc(o.emoji || "🎁")}</div>
+            <div class="info">
+              <div class="title">${esc(o.title)}</div>
+              <div class="meta">${esc(nameOf(o.userId))} · ${esc(o.price)} ❄ · ${esc(fmtDateTime(o.createdAt))}</div>
+              <div class="meta">${esc(ORDER_LABEL[o.status] || o.status)}</div>
+            </div>
+            <div class="side">
+              ${o.status === "new" ? button("Готов", "order-ready", idAttr(o.id), "small") : ""}
+              ${button("Вручён", "order-delivered", idAttr(o.id), "primary small")}
+              ${button("Отменить", "order-cancel", idAttr(o.id), "danger small")}
+            </div>
+          </div>`
+        )
+        .join("")
+    : empty("Нет активных заказов");
+
+  return (
+    section("Задания на проверке", taskCards) +
+    section("Идеи подарков", ideaCards) +
+    section("Заказы", orderCards)
+  );
+}
+
+function santaTasks(s) {
+  const list = [...s.tasks].sort(
+    (a, b) =>
+      nameOf(a.userId).localeCompare(nameOf(b.userId)) ||
+      (TASK_ORDER[a.status] ?? 9) - (TASK_ORDER[b.status] ?? 9) ||
+      (a.createdAt || 0) - (b.createdAt || 0)
+  );
+  const STATUS = { open: "Не выполнено", pending: "На проверке", done: "Принято" };
+  const cards = list.length
+    ? list
+        .map(
+          (t) => `<div class="card">
+            <div class="emoji">${esc(t.emoji || "⭐")}</div>
+            <div class="info">
+              <div class="title">${esc(t.title)}</div>
+              <div class="meta">${esc(nameOf(t.userId))} · ${esc(t.reward)} ❄ · ${esc(STATUS[t.status] || t.status)}</div>
+              ${t.description ? `<div class="desc">${esc(t.description)}</div>` : ""}
+            </div>
+            <div class="side">${button("Удалить", "delete-task", idAttr(t.id), "danger small")}</div>
+          </div>`
+        )
+        .join("")
+    : empty("Заданий пока нет");
+  return `<div class="center-btn">${button("+ Новое задание", "new-task", "", "primary")}</div>${cards}`;
+}
+
+function santaGifts(s) {
+  const sh = s.shop || {};
+  let status = "";
+  if (sh.open) status = "Магазин открыт";
+  else if (s.shopOpen) status = "Магазин открыт по таймеру";
+  else if (sh.opensAt) status = "Магазин закрыт";
+  else status = "Магазин закрыт, таймер не задан";
+
+  let timerInfo = "";
+  if (sh.opensAt && !s.shopOpen) {
+    timerInfo = `<div class="desc">Откроется ${esc(fmtDateTime(sh.opensAt))} (время Челябинска)</div>
+      <div class="countdown" data-countdown="${sh.opensAt}">${esc(fmtCountdown(sh.opensAt - Date.now()))}</div>`;
+  } else if (sh.opensAt && s.shopOpen && !sh.open) {
+    timerInfo = `<div class="desc">Таймер сработал: ${esc(fmtDateTime(sh.opensAt))} (время Челябинска)</div>`;
+  }
+
+  let shopButtons = "";
+  if (s.shopOpen) {
+    shopButtons = button("Закрыть магазин", "close-shop", "", "danger small");
+  } else {
+    shopButtons =
+      button("⏰ Задать таймер", "shop-timer", "", "small") +
+      button("Открыть магазин", "open-shop", "", "primary small") +
+      (sh.opensAt ? button("Сбросить таймер", "clear-timer", "", "ghost small") : "");
+  }
+
+  const shopCard = `<div class="card shopcard">
+    <div class="emoji">${s.shopOpen ? "🎄" : "🔒"}</div>
+    <div class="info">
+      <div class="title">${esc(status)}</div>
+      ${timerInfo}
+      <div class="actions-row">${shopButtons}</div>
+    </div>
+  </div>`;
+
+  const catalog = s.giftSecrets
+    .filter((g) => g.ownerId === "all")
+    .sort((a, b) => (a.price || 0) - (b.price || 0));
+  const catalogCards = catalog.length
+    ? catalog
+        .map(
+          (g) => `<div class="card">
+            <div class="emoji">${esc(g.emoji || "🎁")}</div>
+            <div class="info">
+              <div class="title">${esc(g.title)}</div>
+              ${g.description ? `<div class="desc">${esc(g.description)}</div>` : ""}
+              <div class="meta">${esc(g.price)} ❄</div>
+            </div>
+            <div class="side">
+              ${button("Изменить", "edit-gift", idAttr(g.id), "small")}
+              ${button("Удалить", "delete-gift", idAttr(g.id), "danger small")}
+            </div>
+          </div>`
+        )
+        .join("")
+    : empty("Подарков пока нет");
+
+  const ideaGifts = s.giftSecrets.filter((g) => g.ownerId !== "all");
+  const ideaCards = ideaGifts.length
+    ? ideaGifts
+        .map(
+          (g) => `<div class="card">
+            <div class="emoji">💡</div>
+            <div class="info">
+              <div class="title">${esc(g.title)}</div>
+              <div class="meta">Только для: ${esc(nameOf(g.ownerId))} · ${esc(g.price)} ❄</div>
+              ${g.description ? `<div class="desc">${esc(g.description)}</div>` : ""}
+            </div>
+            <div class="side">${
+              g.ideaId
+                ? button("Убрать", "reject-idea", `data-id="${esc(g.ideaId)}"`, "danger small")
+                : button("Удалить", "delete-gift", idAttr(g.id), "danger small")
+            }</div>
+          </div>`
+        )
+        .join("")
+    : empty("Одобренных идей пока нет");
+
+  return (
+    shopCard +
+    section("Общие подарки", `<div class="center-btn">${button("+ Новый подарок", "new-gift", "", "primary")}</div>${catalogCards}`) +
+    section("Подарки по идеям сестёр", ideaCards)
+  );
+}
+
+function santaSisters(s) {
+  const list = [...s.users].sort((a, b) => nameOf(a.id).localeCompare(nameOf(b.id)));
+  const cards = list.length
+    ? list
+        .map(
+          (u) => `<div class="card">
+            <div class="emoji">❄</div>
+            <div class="info">
+              <div class="title">${esc(u.name || nameOf(u.id))}</div>
+              <div class="meta">Баланс: ${esc(u.balance || 0)} ❄</div>
+            </div>
+            <div class="side">${button("± Баланс", "adjust", `data-user="${esc(u.id)}"`, "small")}</div>
+          </div>`
+        )
+        .join("")
+    : empty("Сёстры появятся после первой настройки");
+  return (
+    cards +
+    `<div class="note">Пароли сестёр меняются в консоли Firebase: Authentication → Users → три точки справа от пользователя.</div>`
+  );
+}
+
+// ---------- Окна ----------
+
+function field(label, input) {
+  return `<label class="field"><span>${esc(label)}</span>${input}</label>`;
+}
+
+function formModal(title, name, fields, submit, intro) {
+  return `<h2>${esc(title)}</h2>
+    ${intro ? `<p class="muted">${intro}</p>` : ""}
+    <form data-form="${name}" autocomplete="off">
+      ${fields}
+      <div id="modal-error" class="error"></div>
       <div class="actions">
-        <button class="btn ghost" data-action="task-return" data-id="${t.id}">Вернуть</button>
-        <button class="btn" data-action="task-approve" data-id="${t.id}">Принять ✓</button>
-      </div></article>`).join("");
-
-  const orderCards = activeOrders.sort(byNew).map((o) => `
-    <article class="card">
-      <div class="row"><div class="emoji sm">${esc(o.emoji || "🎁")}</div>
-        <div class="grow"><h3>${esc(o.title)}</h3>
-          <p class="muted">${esc(sisterName(o.userId))} · ${fmtDate(o.createdAt)} · ${o.status === "ready" ? "готово к выдаче" : "новый заказ"}</p></div>
-        <span class="chip">${o.price} ❄</span></div>
-      <div class="actions">
-        <button class="btn ghost danger-text" data-action="order-cancel" data-id="${o.id}">Отменить</button>
-        ${o.status === "new"
-          ? `<button class="btn" data-action="order-ready" data-id="${o.id}">Готово</button>`
-          : `<button class="btn" data-action="order-delivered" data-id="${o.id}">Вручено 🎁</button>`}
-      </div></article>`).join("");
-
-  return [
-    section("Задания на проверке", taskCards || empty("Всё проверено 🎄")),
-    section("Заказы подарков", orderCards || empty("Новых заказов нет")),
-  ].join("");
+        ${button("Отмена", "close-modal", 'type="button"', "ghost")}
+        <button type="submit" class="btn primary">${esc(submit)}</button>
+      </div>
+    </form>`;
 }
 
-function santaTasks() {
-  const active = state.tasks.filter((t) => t.status === "open" || t.status === "pending").sort(byNew);
-  const doneCount = state.tasks.filter((t) => t.status === "done").length;
-  return `
-    <button class="btn wide" data-action="task-new">+ Новое задание</button>
-    ${section("Активные", active.length ? active.map((t) => `
-      <article class="card row">
-        <div class="grow"><h3>${esc(t.title)}</h3>
-          <p class="muted">${esc(sisterName(t.userId))}${t.status === "pending" ? " · ждёт проверки" : ""}</p></div>
-        <span class="chip gold">+${t.reward} ❄</span>
-        <button class="icon-btn" data-action="task-delete" data-id="${t.id}" aria-label="Удалить">🗑</button>
-      </article>`).join("") : empty("Активных заданий нет"))}
-    ${doneCount ? `<button class="btn ghost wide" data-action="tasks-clear">Убрать выполненные (${doneCount})</button>` : ""}`;
-}
+export function renderModal(s) {
+  const m = s.modal;
+  if (!m) return "";
+  let body = "";
 
-function santaGifts() {
-  const gifts = [...state.gifts].sort((a, b) => a.price - b.price);
-  return `
-    <button class="btn wide" data-action="gift-new">+ Новый подарок</button>
-    ${section("Каталог", gifts.length ? gifts.map((g) => `
-      <article class="card row">
-        <div class="emoji sm">${esc(g.emoji || "🎁")}</div>
-        <div class="grow"><h3>${esc(g.title)}</h3></div>
-        <span class="chip">${g.price} ❄</span>
-        <button class="icon-btn" data-action="gift-edit" data-id="${g.id}" aria-label="Изменить">✏️</button>
-        <button class="icon-btn" data-action="gift-delete" data-id="${g.id}" aria-label="Удалить">🗑</button>
-      </article>`).join("") : empty("Каталог пуст — добавь первый подарок"))}`;
-}
+  if (m.type === "login") {
+    const name = m.who === "santa" ? "Дед Мороз" : nameOf(m.who);
+    body = formModal(
+      `Вход: ${name}`,
+      "login",
+      field("Пароль", `<input name="password" type="password" autocomplete="current-password" required>`),
+      "Войти"
+    );
+  } else if (m.type === "task") {
+    const opts =
+      `<option value="both">Обеим сёстрам</option>` +
+      SISTERS.map((x) => `<option value="${x.id}">Только ${esc(x.name)}</option>`).join("");
+    body = formModal(
+      "Новое задание",
+      "task",
+      field("Кому", `<select name="userId">${opts}</select>`) +
+        field("Значок", `<input name="emoji" maxlength="4" placeholder="⭐">`) +
+        field("Название", `<input name="title" maxlength="80" required>`) +
+        field("Описание", `<textarea name="description" rows="3" maxlength="500"></textarea>`) +
+        field("Награда, ❄", `<input name="reward" type="text" inputmode="decimal" required>`),
+      "Добавить"
+    );
+  } else if (m.type === "gift") {
+    const g = m.gift || {};
+    body = formModal(
+      g.id ? "Изменить подарок" : "Новый подарок",
+      "gift",
+      field("Значок", `<input name="emoji" maxlength="4" value="${esc(g.emoji || "")}" placeholder="🎁">`) +
+        field("Название", `<input name="title" maxlength="80" value="${esc(g.title || "")}" required>`) +
+        field("Описание", `<textarea name="description" rows="3" maxlength="500">${esc(g.description || "")}</textarea>`) +
+        field("Цена, ❄", `<input name="price" type="text" inputmode="decimal" value="${esc(g.price || "")}" required>`),
+      "Сохранить"
+    );
+  } else if (m.type === "idea") {
+    body = formModal(
+      "Идея подарка",
+      "idea",
+      field("Что хочешь?", `<input name="title" maxlength="80" required>`) +
+        field("Подробности", `<textarea name="description" rows="3" maxlength="500"></textarea>`),
+      "Отправить",
+      "Идею видит только Дед Мороз. Если он одобрит и назначит цену, подарок появится в магазине только для тебя."
+    );
+  } else if (m.type === "reward") {
+    const t = s.tasks.find((x) => x.id === m.taskId) || {};
+    body = formModal(
+      "Принять задание",
+      "reward",
+      field("Награда, ❄", `<input name="reward" type="text" inputmode="decimal" value="${esc(t.reward ?? "")}" required>`),
+      "Начислить",
+      `${esc(nameOf(t.userId))}: ${esc(t.title || "")}`
+    );
+  } else if (m.type === "price") {
+    const i = s.ideas.find((x) => x.id === m.ideaId) || {};
+    body = formModal(
+      "Одобрить идею",
+      "price",
+      field("Цена, ❄", `<input name="price" type="text" inputmode="decimal" required>`),
+      "Одобрить",
+      `${esc(nameOf(i.userId))}: ${esc(i.title || "")}${i.description ? "<br>" + esc(i.description) : ""}`
+    );
+  } else if (m.type === "timer") {
+    body = formModal(
+      "Таймер магазина",
+      "timer",
+      field(
+        "Когда открыть (время Челябинска)",
+        `<input name="when" type="datetime-local" value="${esc(toChelInput(s.shop && s.shop.opensAt))}" required>`
+      ),
+      "Сохранить",
+      "Вы в Москве, а время здесь указывается по Челябинску (на 2 часа позже московского)."
+    );
+  } else if (m.type === "adjust") {
+    body = formModal(
+      `Баланс: ${nameOf(m.userId)}`,
+      "adjust",
+      field("Сколько добавить или убрать", `<input name="delta" type="text" placeholder="5 или -5" required>`),
+      "Применить",
+      "Ниже нуля баланс не опускается."
+    );
+  }
 
-function santaSisters() {
-  const sisters = SISTERS.map((s) => userById(s.id)).filter(Boolean);
-  return `
-    ${section("Баланс сестёр", sisters.map((u) => `
-      <article class="card">
-        <div class="row"><div class="grow"><h3>${esc(u.name)}</h3></div>
-          <div class="chip gold big-chip">❄ ${u.balance}</div></div>
-        <div class="actions">
-          <button class="btn ghost" data-action="bal-adjust" data-id="${u.id}">Изменить баланс</button>
-        </div></article>`).join(""))}
-    ${section("Настройки", `<button class="btn ghost wide" data-action="change-pin">Сменить PIN-код</button>`)}`;
-}
-
-/* ───────── выбор экрана ───────── */
-
-export function currentView() {
-  if (state.fatal || !allLoaded()) return loadingView();
-  const s = state.session;
-  if (s?.role === "santa") return santaView();
-  if (s?.role === "sister" && isSetUp()) return sisterView();
-  return loginView();
+  return `<div class="overlay" data-action="close-modal"><div class="modal">${body}</div></div>`;
 }
