@@ -1,117 +1,171 @@
+```
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ---------- Кто есть кто ----------
-    function email() {
-      return request.auth.token.email;
-    }
-    function isSanta() {
-      return request.auth != null && email() == 'ded@dedmoroz.app';
-    }
-    function isSister() {
-      return request.auth != null &&
-        (email() == 'dasha@dedmoroz.app' || email() == 'veronika@dedmoroz.app');
-    }
+    function signedIn() { return request.auth != null; }
+    function mail() { return request.auth.token.get('email', ''); }
+    function isSanta() { return signedIn() && mail() == 'ded@dedmoroz.app'; }
     function myId() {
-      return email() == 'dasha@dedmoroz.app' ? 'dasha' : 'veronika';
+      return mail() == 'dasha@dedmoroz.app' ? 'dasha'
+           : (mail() == 'veronika@dedmoroz.app' ? 'veronika' : '');
     }
-    function isUser() {
-      return isSanta() || isSister();
-    }
+    function isSister() { return signedIn() && myId() != ''; }
 
-    // ---------- Магазин открыт? (по серверному времени) ----------
     function shopOpen() {
       let s = get(/databases/$(database)/documents/config/shop).data;
-      return s.get('open', false) == true ||
-        (s.get('opensAt', null) != null && request.time.toMillis() >= s.get('opensAt', 0));
+      return s.get('open', false) == true
+          || (s.get('opensAt', null) != null && request.time.toMillis() >= s.opensAt);
     }
 
-    // ---------- Проверка заказа сестры ----------
-    function orderOk() {
-      let d = request.resource.data;
-      let uref = /databases/$(database)/documents/users/$(myId());
-      let sref = /databases/$(database)/documents/giftSecrets/$(d.giftId);
-      return d.keys().hasOnly(['userId', 'giftId', 'title', 'emoji', 'price', 'status', 'createdAt'])
-        && d.keys().hasAll(['userId', 'giftId', 'title', 'emoji', 'price', 'status', 'createdAt'])
-        && d.userId == myId()
-        && d.status == 'new'
-        && d.giftId is string
-        && shopOpen()
-        && exists(sref)
-        && get(sref).data.ownerId in ['all', myId()]
-        && d.price == get(sref).data.price
-        && d.title == get(sref).data.title
-        && d.emoji == get(sref).data.emoji
-        && d.price > 0
-        && getAfter(uref).data.balance >= 0
-        && getAfter(uref).data.balance == get(uref).data.balance - d.price;
+    function inWindow(d) {
+      return request.time.toMillis() >= d.opensAt && request.time.toMillis() <= d.closesAt;
+    }
+    function itemKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    function sisterItemUpdate() {
+      let r = resource.data;
+      let n = request.resource.data;
+      return inWindow(r) && (
+        (r.kind == 'test' && r.get('answer', null) == null
+          && itemKeys().hasOnly(['answer', 'answeredAt', 'status']) && n.status == 'wait')
+        || (r.kind == 'test' && r.get('hintBought', false) == false
+          && itemKeys().hasOnly(['hintBought']) && n.hintBought == true)
+        || (r.kind == 'task' && r.status == 'new'
+          && itemKeys().hasOnly(['status', 'photoCount', 'submittedAt']) && n.status == 'wait')
+        || (r.kind == 'quiz' && r.get('chosen', null) == null
+          && itemKeys().hasOnly(['chosen', 'ok', 'status', 'answeredAt'])
+          && n.ok == (n.chosen == r.correct) && n.status == (n.ok ? 'ok' : 'no'))
+      );
     }
 
-    // ---------- Настройки (таймер магазина) ----------
-    match /config/{id} {
-      allow read: if isUser();
-      allow write: if isSanta();
+    // --- изменения баланса сестрой: только вместе с реальным действием ---
+    function quizClaim(n, d) {
+      let after = getAfter(/databases/$(database)/documents/items/$(n.refItem)).data;
+      let before = get(/databases/$(database)/documents/items/$(n.refItem)).data;
+      return after.userId == myId() && after.kind == 'quiz' && after.ok == true
+          && before.get('chosen', null) == null && d == after.reward;
+    }
+    function hintBuy(n, d) {
+      let after = getAfter(/databases/$(database)/documents/items/$(n.refItem)).data;
+      let before = get(/databases/$(database)/documents/items/$(n.refItem)).data;
+      return after.userId == myId() && after.kind == 'test' && after.hintBought == true
+          && before.get('hintBought', false) != true && d == -5;
+    }
+    function orderBuy(n, d) {
+      return !exists(/databases/$(database)/documents/orders/$(n.refOrder))
+          && getAfter(/databases/$(database)/documents/orders/$(n.refOrder)).data.userId == myId()
+          && d == 0 - getAfter(/databases/$(database)/documents/orders/$(n.refOrder)).data.price;
+    }
+    function penaltyHit(n, r) {
+      return !exists(/databases/$(database)/documents/penalties/$(n.refPen))
+          && getAfter(/databases/$(database)/documents/penalties/$(n.refPen)).data.userId == myId()
+          && n.balance == (r.balance >= 5 ? r.balance - 5 : 0);
+    }
+    function sisterBalance() {
+      let r = resource.data;
+      let n = request.resource.data;
+      let keys = n.diff(r).affectedKeys();
+      let d = n.balance - r.balance;
+      return n.balance >= 0 && (
+        (keys.hasOnly(['balance', 'refItem']) && (quizClaim(n, d) || hintBuy(n, d)))
+        || (keys.hasOnly(['balance', 'refOrder']) && orderBuy(n, d))
+        || (keys.hasOnly(['balance', 'refPen']) && penaltyHit(n, r))
+      );
     }
 
-    // ---------- Сёстры и баланс ----------
     match /users/{id} {
-      allow read: if isSanta() || (isSister() && myId() == id);
-      allow write: if isSanta();
-      // Сестра может только уменьшить свой баланс (при заказе подарка)
-      allow update: if isSister() && myId() == id
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance'])
-        && request.resource.data.balance is number
-        && request.resource.data.balance >= 0
-        && request.resource.data.balance < resource.data.balance;
+      allow read: if signedIn();
+      allow create, delete: if isSanta();
+      allow update: if isSanta() || (isSister() && id == myId() && sisterBalance());
     }
 
-    // ---------- Задания ----------
+    match /config/{id} {
+      allow read: if signedIn();
+      allow write: if isSanta();
+    }
+
+    match /clock/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
     match /tasks/{id} {
-      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
-      allow write: if isSanta();
-      // Сестра может только отметить своё открытое задание как выполненное
-      allow update: if isSister() && resource.data.userId == myId()
-        && resource.data.status == 'open'
-        && request.resource.data.status == 'pending'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'submittedAt']);
+      allow read: if signedIn();
+      allow create, delete: if isSanta();
+      allow update: if isSanta() || (isSister()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneBy'])
+        && request.resource.data.status == 'wait'
+        && request.resource.data.doneBy == myId());
     }
 
-    // ---------- Подарки: публичная часть (только цена) ----------
     match /gifts/{id} {
-      allow read: if isUser();
+      allow read: if signedIn();
       allow write: if isSanta();
     }
-
-    // ---------- Подарки: названия и картинки (только когда магазин открыт) ----------
     match /giftSecrets/{id} {
-      allow read: if isSanta()
-        || (isSister() && shopOpen()
-            && (resource.data.ownerId == 'all' || resource.data.ownerId == myId()));
+      allow read: if isSanta() || (isSister() && shopOpen());
       allow write: if isSanta();
     }
 
-    // ---------- Заказы ----------
     match /orders/{id} {
       allow read: if isSanta() || (isSister() && resource.data.userId == myId());
-      allow write: if isSanta();
-      allow create: if isSister() && orderOk();
+      allow create: if isSister() && shopOpen()
+        && request.resource.data.userId == myId()
+        && request.resource.data.status == 'new'
+        && request.resource.data.price == get(/databases/$(database)/documents/gifts/$(request.resource.data.giftId)).data.price;
+      allow update, delete: if isSanta();
     }
 
-    // ---------- Идеи подарков ----------
     match /ideas/{id} {
       allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow create: if isSister() && request.resource.data.userId == myId()
+        && request.resource.data.status == 'wait';
+      allow update, delete: if isSanta();
+    }
+
+    match /items/{id} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow create, delete: if isSanta();
+      allow update: if isSanta()
+        || (isSister() && resource.data.userId == myId() && sisterItemUpdate());
+    }
+
+    match /hints/{id} {
+      allow read: if isSanta() || (isSister()
+        && get(/databases/$(database)/documents/items/$(id)).data.userId == myId()
+        && get(/databases/$(database)/documents/items/$(id)).data.get('hintBought', false) == true);
       allow write: if isSanta();
-      allow create: if isSister()
-        && request.resource.data.keys().hasOnly(['userId', 'title', 'description', 'status', 'createdAt'])
+    }
+
+    match /photos/{id} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow create: if isSister() && request.resource.data.userId == myId()
+        && get(/databases/$(database)/documents/items/$(request.resource.data.itemId)).data.userId == myId();
+      allow delete: if isSanta();
+    }
+
+    match /blocks/{id} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow create: if isSister() && request.resource.data.userId == myId()
+        && id.matches(myId() + '_.*')
+        && request.time.toMillis() >= request.resource.data.opensAt
+        && request.time.toMillis() <= request.resource.data.closesAt;
+      allow write: if isSanta();
+    }
+
+    match /penalties/{id} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow create: if isSanta() || (isSister()
         && request.resource.data.userId == myId()
-        && request.resource.data.status == 'pending'
-        && request.resource.data.title is string
-        && request.resource.data.title.size() > 0
-        && request.resource.data.title.size() <= 80
-        && request.resource.data.description is string
-        && request.resource.data.description.size() <= 500
-        && request.resource.data.createdAt is number;
+        && id.matches(myId() + '_.*')
+        && getAfter(/databases/$(database)/documents/users/$(myId())).data.get('refPen', '') == id);
+      allow update: if isSanta() || (isSister() && resource.data.userId == myId()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen']));
+      allow delete: if isSanta();
     }
   }
 }
+```
+
+---
