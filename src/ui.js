@@ -1,25 +1,58 @@
-```js
-// Вспомогательные функции: время (Челябинск), форматирование, фото, уведомления.
+// Вспомогательные функции: время (по Челябинску), форматирование, фото.
 import { TZ } from "./config.js";
 
-export const HINT_COST = 5; // цена подсказки
-export const PENALTY = 5;   // штраф за непройденный блок
+export const HINT_COST = 5; // цена подсказки в снежинках
+export const PENALTY = 5;   // штраф за ненайчатый блок
 
+// ---------- Время ----------
+// Челябинск = UTC+5 круглый год (без перехода на летнее время).
+const OFFSET_MS = 5 * 3600 * 1000;
 const HOUR = 3600 * 1000;
-const CHEL = 5 * HOUR; // Челябинск = UTC+5
+const DAY_MS = 24 * HOUR;
 
-// ---- Серверное время: телефон может ошибаться, поэтому считаем поправку ----
-let offset = 0;
-export function setServerOffset(ms) { offset = ms; }
-export function now() { return Date.now() + offset; }
-
-export function esc(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+let serverOffset = 0;
+export function setServerOffset(ms) {
+  serverOffset = Number(ms) || 0;
+}
+// Текущее время с поправкой на серверное
+export function now() {
+  return Date.now() + serverOffset;
 }
 
-// ---- Блоки дня ----
+function pad(n) {
+  return String(n).padStart(2, "0");
+}
+
+// Части даты по Челябинску
+function parts(ms) {
+  const d = new Date(ms + OFFSET_MS);
+  return {
+    y: d.getUTCFullYear(),
+    m: d.getUTCMonth() + 1,
+    d: d.getUTCDate(),
+    h: d.getUTCHours(),
+    min: d.getUTCMinutes(),
+    s: d.getUTCSeconds(),
+    wd: d.getUTCDay(),
+  };
+}
+
+// День "ГГГГ-ММ-ДД" по Челябинску
+export function dayOf(ms) {
+  const p = parts(ms);
+  return p.y + "-" + pad(p.m) + "-" + pad(p.d);
+}
+
+// Начало дня (00:00 по Челябинску) в миллисекундах
+export function dayStart(day) {
+  return Date.parse(day + "T00:00:00+05:00");
+}
+
+export function addDays(day, n) {
+  return dayOf(dayStart(day) + n * DAY_MS + 12 * HOUR);
+}
+
+// ---------- Блоки дня ----------
 export const KINDS = {
   test: { name: "Тест", emoji: "📝", from: 10, to: 13, unit: "Вопросов" },
   task: { name: "Задание", emoji: "📸", from: 13, to: 20, unit: "Заданий" },
@@ -27,105 +60,151 @@ export const KINDS = {
 };
 export const KIND_ORDER = ["test", "task", "quiz"];
 
-// Дата "ГГГГ-ММ-ДД" по Челябинску
-export function dayOf(ms = now()) {
-  return new Date(ms + CHEL).toISOString().slice(0, 10);
-}
-// Начало дня (мс) по Челябинску
-export function dayStart(day) {
-  const [y, m, d] = day.split("-").map(Number);
-  return Date.UTC(y, m - 1, d) - CHEL;
-}
-export function addDays(day, n) {
-  return dayOf(dayStart(day) + n * 24 * HOUR);
-}
 export function blockWindow(day, kind) {
-  const s = dayStart(day);
-  return { opensAt: s + KINDS[kind].from * HOUR, closesAt: s + KINDS[kind].to * HOUR };
+  const K = KINDS[kind];
+  const start = dayStart(day);
+  return { opensAt: start + K.from * HOUR, closesAt: start + K.to * HOUR };
 }
-// "before" — ещё не началось, "open" — идёт, "closed" — закончилось
-export function phase(day, kind, t = now()) {
+
+// "before" | "open" | "closed"
+export function phase(day, kind, t) {
   const w = blockWindow(day, kind);
-  return t < w.opensAt ? "before" : t < w.closesAt ? "open" : "closed";
+  if (t < w.opensAt) return "before";
+  if (t < w.closesAt) return "open";
+  return "closed";
 }
+
 export function windowText(kind) {
   const K = KINDS[kind];
-  return K.from + ":00-" + (K.to === 24 ? "23:59" : K.to + ":00");
+  const end = K.to === 24 ? "23:59" : pad(K.to) + ":00";
+  return pad(K.from) + ":00–" + end;
 }
 
-// ---- Форматирование ----
+// ---------- Форматирование ----------
+const MONTHS = [
+  "января", "февраля", "марта", "апреля", "мая", "июня",
+  "июля", "августа", "сентября", "октября", "ноября", "декабря",
+];
+const WEEKDAYS = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+
 export function fmtDay(day) {
-  const [y, m, d] = day.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("ru-RU", {
-    day: "numeric", month: "long", weekday: "short", timeZone: "UTC",
-  });
+  const a = String(day).split("-");
+  const y = Number(a[0]);
+  const m = Number(a[1]);
+  const d = Number(a[2]);
+  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return d + " " + MONTHS[m - 1] + ", " + WEEKDAYS[wd];
 }
+
 export function fmtClock(ms) {
-  return new Date(ms).toLocaleTimeString("ru-RU", {
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: TZ,
-  });
+  const p = parts(ms);
+  return pad(p.h) + ":" + pad(p.min) + ":" + pad(p.s);
 }
+
 export function fmtDateTime(ms) {
-  return new Date(ms).toLocaleString("ru-RU", {
-    day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: TZ,
-  });
+  if (!ms) return "";
+  const p = parts(ms);
+  return pad(p.d) + "." + pad(p.m) + " " + pad(p.h) + ":" + pad(p.min);
 }
-const pad = (n) => String(n).padStart(2, "0");
+
+// Обратный отсчёт: "2 д 03:04:05" или "03:04:05"
 export function fmtCountdown(ms) {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const d = Math.floor(total / 86400);
-  const h = Math.floor((total % 86400) / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  return `${d ? d + " д " : ""}${pad(h)}:${pad(m)}:${pad(s)}`;
+  let s = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(s / 86400);
+  s -= days * 86400;
+  const h = Math.floor(s / 3600);
+  s -= h * 3600;
+  const m = Math.floor(s / 60);
+  s -= m * 60;
+  const t = pad(h) + ":" + pad(m) + ":" + pad(s);
+  return days > 0 ? days + " д " + t : t;
 }
 
-// Для поля datetime-local (время Челябинска)
+// Для поля <input type="datetime-local">: время по Челябинску
 export function toChelInput(ms) {
-  return new Date(ms + CHEL).toISOString().slice(0, 16);
+  if (!ms) return "";
+  const p = parts(ms);
+  return p.y + "-" + pad(p.m) + "-" + pad(p.d) + "T" + pad(p.h) + ":" + pad(p.min);
 }
+
 export function fromChelInput(str) {
-  return Date.parse(str + ":00+05:00");
+  if (!str) return null;
+  let s = String(str);
+  if (s.length === 16) s = s + ":00";
+  const ms = Date.parse(s + "+05:00");
+  return isNaN(ms) ? null : ms;
 }
 
-// ---- Уведомление внизу экрана ----
+// Защита от HTML в тексте
+export function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// Всплывающее сообщение внизу экрана
+let toastTimer = null;
 export function toast(text) {
-  const el = document.createElement("div");
-  el.className = "toast";
+  let el = document.getElementById("toast");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "toast";
+    el.className = "toast";
+    document.body.appendChild(el);
+  }
   el.textContent = text;
-  document.body.appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () {
+    el.classList.remove("show");
+  }, 3000);
 }
 
-// ---- Сжатие фото в JPEG (чтобы поместилось в базу) ----
+// ---------- Фото ----------
+// Сжимает фото до JPEG (длинная сторона до 1000 px, не больше ~600 тыс. символов)
 export function compressImage(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const k = Math.min(1, 1000 / Math.max(img.width, img.height));
-      const w = Math.round(img.width * k);
-      const h = Math.round(img.height * k);
-      const c = document.createElement("canvas");
-      c.width = w;
-      c.height = h;
-      c.getContext("2d").drawImage(img, 0, 0, w, h);
-      URL.revokeObjectURL(url);
-      let q = 0.65;
-      let out = c.toDataURL("image/jpeg", q);
-      while (out.length > 600000 && q > 0.3) {
-        q -= 0.1;
-        out = c.toDataURL("image/jpeg", q);
-      }
-      resolve(out);
+  return new Promise(function (resolve, reject) {
+    const reader = new FileReader();
+    reader.onerror = function () {
+      reject(new Error("Не удалось прочитать фото"));
     };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("img"));
+    reader.onload = function () {
+      const img = new Image();
+      img.onerror = function () {
+        reject(new Error("Это не картинка"));
+      };
+      img.onload = function () {
+        let scale = Math.min(1, 1000 / Math.max(img.width, img.height));
+        let data = "";
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          let q = 0.65;
+          data = canvas.toDataURL("image/jpeg", q);
+          while (data.length > 600000 && q > 0.3) {
+            q -= 0.05;
+            data = canvas.toDataURL("image/jpeg", q);
+          }
+          if (data.length <= 600000) break;
+          scale = scale * 0.8;
+        }
+        resolve(data);
+      };
+      img.src = reader.result;
     };
-    img.src = url;
+    reader.readAsDataURL(file);
   });
 }
-```
 
----
+// TZ нужен конфигу и другим файлам; здесь только для справки
+export const TIME_ZONE = TZ;
