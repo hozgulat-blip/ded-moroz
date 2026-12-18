@@ -11,7 +11,7 @@ import {
 const bal = (id) => (state.users.find((u) => u.id === id) || {}).balance || 0;
 const nm = (id) => (SISTERS.find((s) => s.id === id) || {}).name || id;
 const stNorm = (s) => ({ pending: "wait", approved: "ok", rejected: "no" }[s] || s);
-const badge = (cls, t) => `<span class="badge ${cls}">${t}</span>`;
+const badge = (cls, t) => '<span class="badge ' + cls + '">' + t + "</span>";
 const empty = (t) => `<div class="empty">${t}</div>`;
 const secret = (id) => state.giftSecrets.find((x) => x.id === id) || {};
 const gName = (g) => secret(g.id).name || secret(g.id).title || g.name || "Подарок";
