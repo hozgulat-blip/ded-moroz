@@ -1,259 +1,238 @@
-// Работа с Firebase: вход, чтение и запись данных.
+```js
+// Всё общение с Firebase: вход и база данных.
 import { initializeApp } from "firebase/app";
 import {
-  getAuth,
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  signOut as fbSignOut,
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut as fbSignOut,
 } from "firebase/auth";
 import {
-  getFirestore,
-  collection,
-  doc,
-  onSnapshot,
-  query,
-  where,
-  getDoc,
-  getDocs,
-  setDoc as fsSetDoc,
-  updateDoc as fsUpdateDoc,
-  addDoc as fsAddDoc,
-  deleteDoc as fsDeleteDoc,
-  deleteField,
-  writeBatch,
-  runTransaction,
+  initializeFirestore, collection, doc, onSnapshot, query, where,
+  getDoc, getDocs, getDocFromServer, setDoc as fsSet, addDoc as fsAdd,
+  updateDoc as fsUpdate, deleteDoc as fsDelete, deleteField,
+  runTransaction, writeBatch, serverTimestamp,
 } from "firebase/firestore";
 import { firebaseConfig } from "../config.js";
+import { HINT_COST, PENALTY } from "../ui.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app);
+const db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+
+const ref = (col, id) => doc(db, col, id);
+const list = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
 // ---------- Вход ----------
+export function onAuth(cb) { return onAuthStateChanged(auth, cb); }
+export function signIn(email, password) { return signInWithEmailAndPassword(auth, email, password); }
+export function signOut() { return fbSignOut(auth); }
 
-// Следит за входом. cb получает пользователя Firebase или null.
-export function onAuth(cb) {
-  return onAuthStateChanged(auth, cb);
-}
-
-export function signIn(email, password) {
-  return signInWithEmailAndPassword(auth, email, password);
-}
-
-export function signOut() {
-  return fbSignOut(auth);
-}
-
-// ---------- Чтение ----------
-
-// Подписка на коллекцию. filters: [["поле", "==", значение], ...]
-// Возвращает функцию отписки.
+// ---------- Базовые операции ----------
 export function watch(col, filters, cb, onError) {
-  const list = filters || [];
-  const ref = collection(db, col);
-  const q = list.length
-    ? query(ref, ...list.map(([f, op, v]) => where(f, op, v)))
-    : ref;
-  return onSnapshot(
-    q,
-    (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
-    (err) => {
-      if (onError) onError(err);
-    }
-  );
+  const cons = (filters || []).map((f) => where(f[0], f[1], f[2]));
+  const q = cons.length ? query(collection(db, col), ...cons) : collection(db, col);
+  return onSnapshot(q, (s) => cb(list(s)), (e) => { console.warn(col, e); onError && onError(e); });
 }
-
-// Подписка на один документ. cb получает объект или null.
 export function watchDoc(col, id, cb, onError) {
-  return onSnapshot(
-    doc(db, col, id),
-    (snap) => cb(snap.exists() ? { id: snap.id, ...snap.data() } : null),
-    (err) => {
-      if (onError) onError(err);
-    }
-  );
+  return onSnapshot(ref(col, id), (s) => cb(s.exists() ? { id: s.id, ...s.data() } : null),
+    (e) => { console.warn(col, e); onError && onError(e); });
 }
-
-// Разовое чтение документа
 export async function getOne(col, id) {
-  const snap = await getDoc(doc(db, col, id));
-  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+  const s = await getDoc(ref(col, id));
+  return s.exists() ? { id: s.id, ...s.data() } : null;
+}
+export async function getAll(col, filters) {
+  const cons = (filters || []).map((f) => where(f[0], f[1], f[2]));
+  const q = cons.length ? query(collection(db, col), ...cons) : collection(db, col);
+  return list(await getDocs(q));
+}
+export const setDoc = (col, id, data) => fsSet(ref(col, id), data);
+export const mergeDoc = (col, id, data) => fsSet(ref(col, id), data, { merge: true });
+export const updateDoc = (col, id, data) => fsUpdate(ref(col, id), data);
+export const deleteDoc = (col, id) => fsDelete(ref(col, id));
+export const removeField = (col, id, field) => fsUpdate(ref(col, id), { [field]: deleteField() });
+export async function addDoc(col, data) { return (await fsAdd(collection(db, col), data)).id; }
+
+// ---------- Серверное время ----------
+export async function syncClock(uid) {
+  const r = ref("clock", uid);
+  const t0 = Date.now();
+  await fsSet(r, { t: serverTimestamp() });
+  const s = await getDocFromServer(r);
+  const t1 = Date.now();
+  return s.data().t.toMillis() - (t0 + t1) / 2;
 }
 
-// Разовое чтение всей коллекции
-export async function getAll(col) {
-  const snap = await getDocs(collection(db, col));
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-}
-
-// ---------- Простая запись ----------
-
-export function setDoc(col, id, data) {
-  return fsSetDoc(doc(db, col, id), data);
-}
-
-export function mergeDoc(col, id, data) {
-  return fsSetDoc(doc(db, col, id), data, { merge: true });
-}
-
-export async function addDoc(col, data) {
-  const ref = await fsAddDoc(collection(db, col), data);
-  return ref.id;
-}
-
-export function updateDoc(col, id, data) {
-  return fsUpdateDoc(doc(db, col, id), data);
-}
-
-export function deleteDoc(col, id) {
-  return fsDeleteDoc(doc(db, col, id));
-}
-
-export function removeField(col, id, field) {
-  return fsUpdateDoc(doc(db, col, id), { [field]: deleteField() });
+// ---------- Баланс ----------
+export async function adjustBalance(userId, delta) {
+  await runTransaction(db, async (tx) => {
+    const r = ref("users", userId);
+    const s = await tx.get(r);
+    const b = s.exists() ? s.data().balance || 0 : 0;
+    tx.set(r, { balance: Math.max(0, b + delta) }, { merge: true });
+  });
 }
 
 // ---------- Подарки ----------
-// Публичная часть (gifts): только цена. Видна сёстрам всегда.
-// Секретная часть (giftSecrets): название, картинка, описание.
-// Сёстры видят её только после открытия магазина.
-// Подарки-идеи (ownerId = id сестры) лежат только в giftSecrets.
-
 export async function saveGift(g) {
   const id = g.id || doc(collection(db, "gifts")).id;
-  const ownerId = g.ownerId || "all";
-  const price = Number(g.price) || 0;
-  const secret = {
-    title: g.title || "",
-    description: g.description || "",
-    emoji: g.emoji || "🎁",
-    price,
-    ownerId,
-  };
-  if (g.ideaId) secret.ideaId = g.ideaId;
-
-  const batch = writeBatch(db);
-  batch.set(doc(db, "giftSecrets", id), secret);
-  if (ownerId === "all") {
-    batch.set(doc(db, "gifts", id), { price, ownerId: "all" });
-  } else {
-    batch.delete(doc(db, "gifts", id));
-  }
-  await batch.commit();
-  return id;
+  const b = writeBatch(db);
+  b.set(ref("gifts", id), { price: g.price, name: deleteField(), emoji: deleteField() }, { merge: true });
+  b.set(ref("giftSecrets", id), { name: g.name, emoji: g.emoji || "🎁" }, { merge: true });
+  await b.commit();
 }
-
 export async function deleteGift(id) {
-  const batch = writeBatch(db);
-  batch.delete(doc(db, "gifts", id));
-  batch.delete(doc(db, "giftSecrets", id));
-  await batch.commit();
+  const b = writeBatch(db);
+  b.delete(ref("gifts", id));
+  b.delete(ref("giftSecrets", id));
+  await b.commit();
 }
-
-// Переносит подарок из старого формата (всё в gifts) в новый.
-export async function migrateGift(g) {
-  const price = Number(g.price) || 0;
-  const batch = writeBatch(db);
-  batch.set(doc(db, "giftSecrets", g.id), {
-    title: g.title || "",
-    description: g.description || "",
-    emoji: g.emoji || "🎁",
-    price,
-    ownerId: "all",
-  });
-  batch.set(doc(db, "gifts", g.id), { price, ownerId: "all" });
-  await batch.commit();
-}
-
-// Дед Мороз одобряет идею и назначает цену.
 export async function approveIdea(idea, price) {
-  const p = Number(price) || 0;
-  const giftId = "idea_" + idea.id;
-  const batch = writeBatch(db);
-  batch.update(doc(db, "ideas", idea.id), { status: "approved", price: p });
-  batch.set(doc(db, "giftSecrets", giftId), {
-    title: idea.title || "",
-    description: idea.description || "",
-    emoji: "💡",
-    price: p,
-    ownerId: idea.userId,
-    ideaId: idea.id,
+  const b = writeBatch(db);
+  const gr = doc(collection(db, "gifts"));
+  b.set(gr, { price, forUserId: idea.userId, ideaId: idea.id, createdAt: Date.now() });
+  b.set(ref("giftSecrets", gr.id), {
+    name: idea.name || idea.title || "Подарок", emoji: "🎁", forUserId: idea.userId,
   });
-  await batch.commit();
+  b.update(ref("ideas", idea.id), { status: "ok", price, giftId: gr.id });
+  await b.commit();
 }
+export const rejectIdea = (id) => fsUpdate(ref("ideas", id), { status: "no" });
 
-// Дед Мороз отклоняет идею (если она была одобрена, подарок удаляется).
-export async function rejectIdea(idea) {
-  const batch = writeBatch(db);
-  batch.update(doc(db, "ideas", idea.id), { status: "rejected" });
-  batch.delete(doc(db, "giftSecrets", "idea_" + idea.id));
-  await batch.commit();
-}
-
-// ---------- Операции с балансом (транзакции) ----------
-
-// Дед Мороз принимает выполненное задание и начисляет награду.
-export async function approveTask(task, reward) {
-  const r = Number(reward) || 0;
+export async function placeOrder(userId, gift, giftName) {
+  const orderRef = doc(collection(db, "orders"));
   await runTransaction(db, async (tx) => {
-    const tRef = doc(db, "tasks", task.id);
-    const uRef = doc(db, "users", task.userId);
-    const t = await tx.get(tRef);
-    const u = await tx.get(uRef);
-    if (!t.exists() || t.data().status !== "pending") {
-      throw new Error("Это задание уже обработано");
-    }
-    tx.update(tRef, { status: "done", reward: r, doneAt: Date.now() });
-    tx.update(uRef, { balance: (u.data().balance || 0) + r });
-  });
-}
-
-// Сестра заказывает подарок: списывается цена и создаётся заказ.
-export async function placeOrder(userId, gift) {
-  const price = Number(gift.price) || 0;
-  const oRef = doc(collection(db, "orders"));
-  await runTransaction(db, async (tx) => {
-    const uRef = doc(db, "users", userId);
-    const u = await tx.get(uRef);
-    const balance = u.exists() ? u.data().balance || 0 : 0;
-    if (balance < price) throw new Error("Не хватает снежинок");
-    tx.update(uRef, { balance: balance - price });
-    tx.set(oRef, {
-      userId,
-      giftId: gift.id,
-      title: gift.title || "",
-      emoji: gift.emoji || "🎁",
-      price,
-      status: "new",
-      createdAt: Date.now(),
+    const ur = ref("users", userId);
+    const us = await tx.get(ur);
+    const b = us.data().balance || 0;
+    if (b < gift.price) throw new Error("not-enough");
+    tx.update(ur, { balance: b - gift.price, refOrder: orderRef.id });
+    tx.set(orderRef, {
+      userId, giftId: gift.id, giftName, price: gift.price, status: "new", createdAt: Date.now(),
     });
   });
 }
-
-// Отмена заказа с возвратом снежинок.
 export async function refundOrder(order) {
   await runTransaction(db, async (tx) => {
-    const oRef = doc(db, "orders", order.id);
-    const uRef = doc(db, "users", order.userId);
-    const o = await tx.get(oRef);
-    const u = await tx.get(uRef);
-    if (!o.exists()) throw new Error("Заказ не найден");
-    const st = o.data().status;
-    if (st !== "new" && st !== "ready") {
-      throw new Error("Этот заказ уже нельзя отменить");
-    }
-    tx.update(oRef, { status: "cancelled" });
-    tx.update(uRef, { balance: (u.data().balance || 0) + (o.data().price || 0) });
+    const or = ref("orders", order.id);
+    const os = await tx.get(or);
+    if (!os.exists() || os.data().status !== "new") return;
+    const ur = ref("users", order.userId);
+    const us = await tx.get(ur);
+    tx.set(ur, { balance: (us.exists() ? us.data().balance || 0 : 0) + (order.price || 0) }, { merge: true });
+    tx.update(or, { status: "refunded" });
   });
 }
 
-// Дед Мороз добавляет или убирает снежинки. Ниже нуля баланс не опускается.
-export async function adjustBalance(userId, delta) {
-  const d = Number(delta) || 0;
+// ---------- Постоянные дела ----------
+export async function approveTask(task) {
   await runTransaction(db, async (tx) => {
-    const uRef = doc(db, "users", userId);
-    const u = await tx.get(uRef);
-    const now = u.exists() ? u.data().balance || 0 : 0;
-    tx.set(uRef, { balance: Math.max(0, now + d) }, { merge: true });
+    const ur = ref("users", task.doneBy);
+    const us = await tx.get(ur);
+    tx.set(ur, { balance: (us.exists() ? us.data().balance || 0 : 0) + (task.reward || 0) }, { merge: true });
+    tx.update(ref("tasks", task.id), { status: "open", doneBy: deleteField() });
   });
 }
+export const rejectTask = (id) => fsUpdate(ref("tasks", id), { status: "open", doneBy: deleteField() });
+
+// ---------- Задания дня: создание и удаление ----------
+export async function createItems(entries) {
+  const b = writeBatch(db);
+  entries.forEach(({ item, hint }) => {
+    const r = doc(collection(db, "items"));
+    b.set(r, item);
+    if (hint) b.set(ref("hints", r.id), { text: hint, userId: item.userId });
+  });
+  await b.commit();
+}
+export async function deleteItemFull(item) {
+  const photos = await getAll("photos", [["itemId", "==", item.id]]);
+  const b = writeBatch(db);
+  photos.forEach((p) => b.delete(ref("photos", p.id)));
+  b.delete(ref("hints", item.id));
+  b.delete(ref("items", item.id));
+  await b.commit();
+}
+
+// ---------- Действия сестры ----------
+export function startBlock(userId, day, kind, opensAt, closesAt) {
+  return fsSet(ref("blocks", `${userId}_${day}_${kind}`), {
+    userId, day, kind, opensAt, closesAt, startedAt: Date.now(),
+  });
+}
+export function answerTest(itemId, text, t) {
+  return fsUpdate(ref("items", itemId), { answer: text, answeredAt: t, status: "wait" });
+}
+export async function buyHint(itemId) {
+  await runTransaction(db, async (tx) => {
+    const ir = ref("items", itemId);
+    const is = await tx.get(ir);
+    const it = is.data();
+    if (it.hintBought) throw new Error("already");
+    const ur = ref("users", it.userId);
+    const us = await tx.get(ur);
+    const b = us.data().balance || 0;
+    if (b < HINT_COST) throw new Error("not-enough");
+    tx.update(ir, { hintBought: true });
+    tx.update(ur, { balance: b - HINT_COST, refItem: itemId });
+  });
+}
+export async function answerQuiz(itemId, chosen, t) {
+  let ok = false;
+  await runTransaction(db, async (tx) => {
+    const ir = ref("items", itemId);
+    const is = await tx.get(ir);
+    const it = is.data();
+    if (it.chosen != null) throw new Error("already");
+    ok = chosen === it.correct;
+    const ur = ref("users", it.userId);
+    const us = await tx.get(ur);
+    tx.update(ir, { chosen, ok, status: ok ? "ok" : "no", answeredAt: t });
+    if (ok) tx.update(ur, { balance: (us.data().balance || 0) + it.reward, refItem: itemId });
+  });
+  return ok;
+}
+export async function submitTask(item, photos, t) {
+  const b = writeBatch(db);
+  photos.forEach((data) => {
+    b.set(doc(collection(db, "photos")), { itemId: item.id, userId: item.userId, data, createdAt: t });
+  });
+  b.update(ref("items", item.id), { status: "wait", photoCount: photos.length, submittedAt: t });
+  await b.commit();
+}
+
+// ---------- Проверка Дедом Морозом (тесты и задания) ----------
+export async function reviewItem(id, ok, reward) {
+  await runTransaction(db, async (tx) => {
+    const ir = ref("items", id);
+    const is = await tx.get(ir);
+    if (!is.exists() || is.data().status !== "wait") return;
+    const it = is.data();
+    const r = reward == null ? it.reward || 0 : reward;
+    let ur = null;
+    let us = null;
+    if (ok && r > 0) {
+      ur = ref("users", it.userId);
+      us = await tx.get(ur);
+    }
+    tx.update(ir, { status: ok ? "ok" : "no", reward: r, reviewedAt: Date.now() });
+    if (ur) tx.set(ur, { balance: (us.exists() ? us.data().balance || 0 : 0) + r }, { merge: true });
+  });
+}
+
+// ---------- Штраф (один раз на блок) ----------
+export async function applyPenalty(userId, day, kind) {
+  const id = `${userId}_${day}_${kind}`;
+  const pr = ref("penalties", id);
+  await runTransaction(db, async (tx) => {
+    const ps = await tx.get(pr);
+    if (ps.exists()) return;
+    const ur = ref("users", userId);
+    const us = await tx.get(ur);
+    const b = us.exists() ? us.data().balance || 0 : 0;
+    const take = Math.min(b, PENALTY);
+    tx.set(ur, { balance: b - take, refPen: id }, { merge: true });
+    tx.set(pr, { userId, day, kind, amount: take, seen: false, createdAt: Date.now() });
+  });
+}
+```
+
+---
