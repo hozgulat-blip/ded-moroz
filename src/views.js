@@ -4,6 +4,7 @@ import { SISTERS } from "./config.js";
 import { now, dayOf, addDays, KINDS, KIND_ORDER, blockWindow, phase, windowText, esc, HINT_COST, PENALTY } from "./ui.js";
 
 var TZ = "Asia/Yekaterinburg";
+var TZ_MSK = "Europe/Moscow";
 
 /* ---------- мелкие помощники ---------- */
 function E(x) { return esc(x === null || x === undefined ? "" : String(x)); }
@@ -64,6 +65,19 @@ function chelDT(ms) {
   try {
     return new Date(ms).toLocaleString("ru-RU", { timeZone: TZ, day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   } catch (e) { return ""; }
+}
+function mskDT(ms) {
+  try {
+    return new Date(ms).toLocaleString("ru-RU", { timeZone: TZ_MSK, day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  } catch (e) { return ""; }
+}
+/* окно по Москве (только для Деда Мороза): Москва на 2 часа раньше Челябинска */
+function mskWindowText(kind) {
+  var k = KINDS[kind];
+  var a = k.from - 2;
+  var b = k.to - 2;
+  var end = kind === "quiz" ? pad(b - 1) + ":59" : pad(b) + ":00";
+  return pad(a) + ":00–" + end;
 }
 function chelInput(ms) {
   return new Date(ms + 5 * 3600000).toISOString().slice(0, 16);
@@ -480,13 +494,15 @@ function santaTasks() {
   var days = Object.keys(set).sort();
 
   var h = '<div class="row"><button class="btn" data-action="newItem" data-day="' + E(today) + '" data-kind="test">＋ Добавить на любую дату</button></div>';
+  h += '<div class="note">Окна показаны по Челябинску (ЧЛБ) и по Москве (МСК).</div>';
   days.forEach(function (d) {
     h += '<div class="card"><div class="dayhead">' + E(dayLabel(d)) + (d === today ? " · сегодня" : "") + "</div>";
     KIND_ORDER.forEach(function (kind) {
       var k = KINDS[kind];
       var its = itemsAt(d, kind);
-      h += '<div class="block"><div class="block-head"><span class="bk">' + k.emoji + " " + E(k.name) + '</span><span class="bt">' + E(windowText(kind)) + "</span>" +
-        '<button class="icon" data-action="newItem" data-day="' + E(d) + '" data-kind="' + E(kind) + '">＋</button></div>';
+      h += '<div class="block"><div class="block-head"><span class="bk">' + k.emoji + " " + E(k.name) + '</span><span class="bt">ЧЛБ ' + E(windowText(kind)) + "</span>" +
+        '<button class="icon" data-action="newItem" data-day="' + E(d) + '" data-kind="' + E(kind) + '">＋</button></div>' +
+        '<div class="note">МСК ' + E(mskWindowText(kind)) + "</div>";
       if (!its.length) h += '<div class="note">Пусто</div>';
       its.forEach(function (it) { h += santaItemRow(it); });
       h += "</div>";
@@ -516,14 +532,15 @@ function santaGifts() {
   } else {
     h += '<div class="tag wait">🔒 Магазин закрыт</div>';
     if (sh.opensAt && sh.opensAt > now()) {
-      h += '<div class="note">Откроется: ' + E(chelDT(sh.opensAt)) + " (время Челябинска), через " + countdown(sh.opensAt) + "</div>";
+      h += '<div class="note">Откроется: ' + E(chelDT(sh.opensAt)) + " (ЧЛБ) · " + E(mskDT(sh.opensAt)) + " (МСК)</div>" +
+        '<div class="note">Осталось: ' + countdown(sh.opensAt) + "</div>";
     }
     h += '<button class="btn" data-action="openShopNow">Открыть магазин сейчас</button>';
   }
   h += '<form data-form="setTimer" class="row">' +
     '<input type="datetime-local" name="at" required value="' + (sh.opensAt ? E(chelInput(sh.opensAt)) : "") + '" data-keep="timer_at">' +
     '<button class="btn small" type="submit">Поставить таймер</button></form>' +
-    '<div class="note">Время вводится по Челябинску.</div></div>';
+    '<div class="note">Время вводится по Челябинску (Москва на 2 часа раньше).</div></div>';
 
   h += '<h3 class="sec">Подарки</h3>';
   var gifts = list(state.gifts);
@@ -543,7 +560,7 @@ function santaGifts() {
   if (!fresh.length) h += '<div class="note">Новых заказов нет.</div>';
   fresh.forEach(function (o) {
     h += '<div class="card"><b>' + E(o.name) + "</b>" +
-      '<div class="note">' + E(userName(o.userId)) + " · " + E(o.price) + " ❄ · " + E(chelDT(num(o.createdAt))) + "</div>" +
+      '<div class="note">' + E(userName(o.userId)) + " · " + E(o.price) + " ❄ · " + E(chelDT(num(o.createdAt))) + " (ЧЛБ)</div>" +
       '<div class="row"><button class="btn small" data-action="doneOrder" data-id="' + E(o.id) + '">Выдано</button>' +
       '<button class="btn small ghost" data-action="refundOrder" data-id="' + E(o.id) + '">Вернуть ❄</button></div></div>';
   });
@@ -600,7 +617,7 @@ export function renderModal() {
 
 function warnModal() {
   var h = "<h2>⚠️ ВНИМАНИЕ!!!</h2>";
-  h += "<p>Каждый день у тебя три окна (время Челябинска, это на 2 часа вперёд от Москвы):</p><ul class=\"wlist\">";
+  h += "<p>Каждый день у тебя три окна (время Челябинска):</p><ul class=\"wlist\">";
   KIND_ORDER.forEach(function (kind) {
     var k = KINDS[kind];
     h += "<li>" + k.emoji + " <b>" + E(k.name) + "</b>: " + E(windowText(kind)) + "</li>";
