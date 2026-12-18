@@ -375,7 +375,7 @@ function sisterGifts() {
     if (state.shopOpen) {
       var nm = secretName(g.id) || "Подарок";
       var can = bal >= (g.price || 0);
-      h += '<div class="card giftrow"><div class="grow"><b>' + E(g.emoji || "🎁") + " " + E(nm) + "</b>" +
+      h += '<div class="card giftrow"><div class="grow" style="word-break:break-word"><b>' + E(g.emoji || "🎁") + " " + E(nm) + "</b>" +
         '<div class="note">' + E(g.price) + " ❄" + (can ? "" : " · не хватает " + ((g.price || 0) - bal) + " ❄") + "</div></div>" +
         '<button class="btn small" data-action="orderGift" data-id="' + E(g.id) + '"' + (can ? "" : " disabled") + ">Заказать</button></div>";
     } else {
@@ -391,7 +391,7 @@ function sisterGifts() {
     var s = i.status === "ok" ? '<span class="tag ok">✓ Принята, подарок в магазине</span>'
       : i.status === "no" ? '<span class="tag no">✗ Отклонена</span>'
       : '<span class="tag wait">⏳ Ждёт Деда Мороза</span>';
-    h += '<div class="card giftrow"><div class="grow"><b>' + E(i.name) + "</b></div>" + s + "</div>";
+    h += '<div class="card giftrow"><div class="grow" style="word-break:break-word"><b>' + E(i.name) + "</b></div>" + s + "</div>";
   });
   return h;
 }
@@ -406,7 +406,7 @@ function sisterOrders() {
     var s = o.status === "done" ? '<span class="tag ok">🎁 Выдано</span>'
       : o.status === "refunded" ? '<span class="tag no">↩ Возвращено ❄</span>'
       : '<span class="tag wait">⏳ Ждёт Деда Мороза</span>';
-    h += '<div class="card giftrow"><div class="grow"><b>' + E(o.name) + '</b><div class="note">' + E(o.price) + " ❄ · " +
+    h += '<div class="card giftrow"><div class="grow" style="word-break:break-word"><b>' + E(o.name) + '</b><div class="note">' + E(o.price) + " ❄ · " +
       E(chelDT(num(o.createdAt))) + "</div></div>" + s + "</div>";
   });
   return h;
@@ -419,7 +419,8 @@ function santaCheck() {
 
   list(state.ideas).filter(function (i) { return i.status === "wait"; }).sort(byCreated).forEach(function (i) {
     count++;
-    h += '<div class="card"><div class="note">💡 Идея от ' + E(userName(i.userId)) + "</div><b>" + E(i.name) + "</b>" +
+    h += '<div class="card"><div class="note">💡 Идея от ' + E(userName(i.userId)) + "</div>" +
+      '<div class="desc" style="word-break:break-word"><b>' + E(i.name) + "</b></div>" +
       '<form data-form="approveIdea" data-id="' + E(i.id) + '" class="row">' +
       '<input type="number" name="price" min="1" step="1" placeholder="Цена, ❄" required>' +
       '<button class="btn small" type="submit">Одобрить</button>' +
@@ -546,7 +547,7 @@ function santaGifts() {
   var gifts = list(state.gifts);
   if (!gifts.length) h += '<div class="note">Подарков пока нет.</div>';
   gifts.forEach(function (g) {
-    h += '<div class="card giftrow"><div class="grow"><b>' + E(g.emoji || "🎁") + " " + E(secretName(g.id) || "Подарок") + "</b>" +
+    h += '<div class="card giftrow"><div class="grow" style="word-break:break-word"><b>' + E(g.emoji || "🎁") + " " + E(secretName(g.id) || "Подарок") + "</b>" +
       '<div class="note">' + E(g.price) + " ❄</div></div>" +
       '<button class="icon" data-action="openGift" data-id="' + E(g.id) + '">✏️</button>' +
       '<button class="icon" data-action="deleteGift" data-id="' + E(g.id) + '">🗑</button></div>';
@@ -559,7 +560,7 @@ function santaGifts() {
   var old = orders.filter(function (o) { return o.status !== "new"; }).slice(0, 10);
   if (!fresh.length) h += '<div class="note">Новых заказов нет.</div>';
   fresh.forEach(function (o) {
-    h += '<div class="card"><b>' + E(o.name) + "</b>" +
+    h += '<div class="card"><div style="word-break:break-word"><b>' + E(o.name) + "</b></div>" +
       '<div class="note">' + E(userName(o.userId)) + " · " + E(o.price) + " ❄ · " + E(chelDT(num(o.createdAt))) + " (ЧЛБ)</div>" +
       '<div class="row"><button class="btn small" data-action="doneOrder" data-id="' + E(o.id) + '">Выдано</button>' +
       '<button class="btn small ghost" data-action="refundOrder" data-id="' + E(o.id) + '">Вернуть ❄</button></div></div>';
@@ -567,7 +568,7 @@ function santaGifts() {
   if (old.length) {
     h += '<div class="note">Недавние:</div>';
     old.forEach(function (o) {
-      h += '<div class="card giftrow"><div class="grow"><b>' + E(o.name) + '</b><div class="note">' + E(userName(o.userId)) + "</div></div>" +
+      h += '<div class="card giftrow"><div class="grow" style="word-break:break-word"><b>' + E(o.name) + '</b><div class="note">' + E(userName(o.userId)) + "</div></div>" +
         (o.status === "done" ? '<span class="tag ok">Выдано</span>' : '<span class="tag no">Возвращено</span>') + "</div>";
     });
   }
@@ -644,8 +645,8 @@ function penaltyModal() {
 function ideaModal() {
   return wrap("<h2>💡 Идея подарка</h2>" +
     '<form data-form="idea">' +
-    '<input type="text" name="name" placeholder="Что хочешь получить?" required maxlength="80">' +
-    '<div class="note">Название увидит только Дед Мороз. Он назначит цену.</div>' +
+    '<textarea name="name" rows="5" required maxlength="500" placeholder="Что хочешь получить? Вставь сюда ссылку на товар. Если это одежда или обувь, напиши ещё и размер."></textarea>' +
+    '<div class="note">Увидит только Дед Мороз. Он назначит цену.</div>' +
     '<div class="row"><button class="btn" type="submit">Отправить</button>' + closeBtn() + "</div></form>");
 }
 
@@ -711,7 +712,7 @@ function giftModal(m) {
   var nm = g ? secretName(g.id) || "" : "";
   return wrap("<h2>" + (g ? "Изменить подарок" : "Новый подарок") + "</h2>" +
     '<form data-form="gift"' + (g ? ' data-id="' + E(g.id) + '"' : "") + ">" +
-    '<input type="text" name="name" placeholder="Название" required maxlength="80" value="' + E(nm) + '">' +
+    '<input type="text" name="name" placeholder="Название" required maxlength="500" value="' + E(nm) + '">' +
     '<input type="text" name="emoji" placeholder="Смайлик" maxlength="4" value="' + E(g ? g.emoji || "🎁" : "🎁") + '">' +
     '<label class="lbl">Цена, ❄</label><input type="number" name="price" min="1" step="1" required value="' + E(g ? g.price : "") + '">' +
     '<div class="row"><button class="btn" type="submit">Сохранить</button>' + closeBtn() + "</div></form>");
