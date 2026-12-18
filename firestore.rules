@@ -1,87 +1,141 @@
-```
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function signedIn() { return request.auth != null; }
-    function mail() { return request.auth.token.get('email', ''); }
-    function isSanta() { return signedIn() && mail() == 'ded@dedmoroz.app'; }
+    // ---------- помощники ----------
+    function signedIn() {
+      return request.auth != null;
+    }
+    function mail() {
+      return signedIn() ? request.auth.token.get('email', '') : '';
+    }
+    function isSanta() {
+      return mail() == 'ded@dedmoroz.app';
+    }
     function myId() {
-      return mail() == 'dasha@dedmoroz.app' ? 'dasha'
-           : (mail() == 'veronika@dedmoroz.app' ? 'veronika' : '');
+      return mail() == 'dasha@dedmoroz.app' ? 'dasha' : (mail() == 'veronika@dedmoroz.app' ? 'veronika' : '');
     }
-    function isSister() { return signedIn() && myId() != ''; }
-
+    function isSister() {
+      return myId() != '';
+    }
     function shopOpen() {
-      let s = get(/databases/$(database)/documents/config/shop).data;
-      return s.get('open', false) == true
-          || (s.get('opensAt', null) != null && request.time.toMillis() >= s.opensAt);
+      return exists(/databases/$(database)/documents/config/shop) && (
+        get(/databases/$(database)/documents/config/shop).data.get('open', false) == true || (
+          get(/databases/$(database)/documents/config/shop).data.get('opensAt', 0) is number &&
+          get(/databases/$(database)/documents/config/shop).data.get('opensAt', 0) > 0 &&
+          get(/databases/$(database)/documents/config/shop).data.get('opensAt', 0) <= request.time.toMillis()
+        )
+      );
     }
-
-    function inWindow(d) {
-      return request.time.toMillis() >= d.opensAt && request.time.toMillis() <= d.closesAt;
-    }
-    function itemKeys() {
+    function changed() {
       return request.resource.data.diff(resource.data).affectedKeys();
     }
-    function sisterItemUpdate() {
-      let r = resource.data;
-      let n = request.resource.data;
-      return inWindow(r) && (
-        (r.kind == 'test' && r.get('answer', null) == null
-          && itemKeys().hasOnly(['answer', 'answeredAt', 'status']) && n.status == 'wait')
-        || (r.kind == 'test' && r.get('hintBought', false) == false
-          && itemKeys().hasOnly(['hintBought']) && n.hintBought == true)
-        || (r.kind == 'task' && r.status == 'new'
-          && itemKeys().hasOnly(['status', 'photoCount', 'submittedAt']) && n.status == 'wait')
-        || (r.kind == 'quiz' && r.get('chosen', null) == null
-          && itemKeys().hasOnly(['chosen', 'ok', 'status', 'answeredAt'])
-          && n.ok == (n.chosen == r.correct) && n.status == (n.ok ? 'ok' : 'no'))
-      );
+    function inWindow() {
+      return request.time.toMillis() >= resource.data.opensAt && request.time.toMillis() < resource.data.closesAt;
+    }
+    function bal() {
+      return resource.data.get('balance', 0);
+    }
+    function newBal() {
+      return request.resource.data.balance;
+    }
+    function itemBefore(id) {
+      return get(/databases/$(database)/documents/items/$(id)).data;
+    }
+    function itemAfter(id) {
+      return getAfter(/databases/$(database)/documents/items/$(id)).data;
     }
 
-    // --- изменения баланса сестрой: только вместе с реальным действием ---
-    function quizClaim(n, d) {
-      let after = getAfter(/databases/$(database)/documents/items/$(n.refItem)).data;
-      let before = get(/databases/$(database)/documents/items/$(n.refItem)).data;
-      return after.userId == myId() && after.kind == 'quiz' && after.ok == true
-          && before.get('chosen', null) == null && d == after.reward;
+    // ---------- изменения заданий сестрой ----------
+    function testAnswer() {
+      return resource.data.kind == 'test'
+        && changed().hasOnly(['answer', 'answeredAt', 'status'])
+        && request.resource.data.status == 'wait'
+        && request.resource.data.answer is string
+        && request.resource.data.answer.size() <= 5000;
     }
-    function hintBuy(n, d) {
-      let after = getAfter(/databases/$(database)/documents/items/$(n.refItem)).data;
-      let before = get(/databases/$(database)/documents/items/$(n.refItem)).data;
-      return after.userId == myId() && after.kind == 'test' && after.hintBought == true
-          && before.get('hintBought', false) != true && d == -5;
+    function testHint() {
+      return resource.data.kind == 'test'
+        && changed().hasOnly(['hintBought'])
+        && request.resource.data.hintBought == true
+        && resource.data.get('hasHint', false) == true
+        && resource.data.get('hintBought', false) != true;
     }
-    function orderBuy(n, d) {
-      return !exists(/databases/$(database)/documents/orders/$(n.refOrder))
-          && getAfter(/databases/$(database)/documents/orders/$(n.refOrder)).data.userId == myId()
-          && d == 0 - getAfter(/databases/$(database)/documents/orders/$(n.refOrder)).data.price;
+    function taskSubmit() {
+      return resource.data.kind == 'task'
+        && changed().hasOnly(['photoCount', 'submittedAt', 'status'])
+        && request.resource.data.status == 'wait'
+        && request.resource.data.photoCount is number
+        && request.resource.data.photoCount >= 1
+        && request.resource.data.photoCount <= 6;
     }
-    function penaltyHit(n, r) {
-      return !exists(/databases/$(database)/documents/penalties/$(n.refPen))
-          && getAfter(/databases/$(database)/documents/penalties/$(n.refPen)).data.userId == myId()
-          && n.balance == (r.balance >= 5 ? r.balance - 5 : 0);
+    function quizAnswer() {
+      return resource.data.kind == 'quiz'
+        && changed().hasOnly(['chosen', 'ok', 'status', 'answeredAt'])
+        && request.resource.data.status in ['ok', 'no']
+        && request.resource.data.ok == (request.resource.data.chosen == resource.data.correct)
+        && (request.resource.data.status == 'ok') == request.resource.data.ok;
+    }
+    function sisterItemUpdate() {
+      return isSister()
+        && resource.data.userId == myId()
+        && request.resource.data.userId == resource.data.userId
+        && resource.data.get('status', 'new') == 'new'
+        && inWindow()
+        && (testAnswer() || testHint() || taskSubmit() || quizAnswer());
+    }
+
+    // ---------- изменения баланса сестрой (только с доказательством) ----------
+    function quizClaim(id) {
+      return changed().hasOnly(['balance', 'refItem'])
+        && itemBefore(id).kind == 'quiz'
+        && itemBefore(id).get('status', 'new') == 'new'
+        && itemAfter(id).userId == myId()
+        && itemAfter(id).status == 'ok'
+        && itemAfter(id).ok == true
+        && newBal() == bal() + itemAfter(id).reward;
+    }
+    function hintBuy(id) {
+      return changed().hasOnly(['balance', 'refItem'])
+        && itemBefore(id).kind == 'test'
+        && itemBefore(id).get('hintBought', false) != true
+        && itemAfter(id).userId == myId()
+        && itemAfter(id).hintBought == true
+        && bal() >= 5
+        && newBal() == bal() - 5;
+    }
+    function orderBuy(id) {
+      return changed().hasOnly(['balance', 'refOrder'])
+        && !exists(/databases/$(database)/documents/orders/$(id))
+        && getAfter(/databases/$(database)/documents/orders/$(id)).data.userId == myId()
+        && getAfter(/databases/$(database)/documents/orders/$(id)).data.status == 'new'
+        && bal() >= getAfter(/databases/$(database)/documents/orders/$(id)).data.price
+        && newBal() == bal() - getAfter(/databases/$(database)/documents/orders/$(id)).data.price;
+    }
+    function penaltyHit(id) {
+      return changed().hasOnly(['balance', 'refPen'])
+        && !exists(/databases/$(database)/documents/penalties/$(id))
+        && getAfter(/databases/$(database)/documents/penalties/$(id)).data.userId == myId()
+        && getAfter(/databases/$(database)/documents/penalties/$(id)).data.amount >= 0
+        && getAfter(/databases/$(database)/documents/penalties/$(id)).data.amount <= 5
+        && newBal() >= 0
+        && newBal() == bal() - getAfter(/databases/$(database)/documents/penalties/$(id)).data.amount;
     }
     function sisterBalance() {
-      let r = resource.data;
-      let n = request.resource.data;
-      let keys = n.diff(r).affectedKeys();
-      let d = n.balance - r.balance;
-      return n.balance >= 0 && (
-        (keys.hasOnly(['balance', 'refItem']) && (quizClaim(n, d) || hintBuy(n, d)))
-        || (keys.hasOnly(['balance', 'refOrder']) && orderBuy(n, d))
-        || (keys.hasOnly(['balance', 'refPen']) && penaltyHit(n, r))
-      );
+      return (changed().hasAny(['refItem']) && (quizClaim(request.resource.data.refItem) || hintBuy(request.resource.data.refItem)))
+        || (changed().hasAny(['refOrder']) && orderBuy(request.resource.data.refOrder))
+        || (changed().hasAny(['refPen']) && penaltyHit(request.resource.data.refPen));
     }
 
-    match /users/{id} {
+    // ---------- коллекции ----------
+    match /users/{userId} {
       allow read: if signedIn();
-      allow create, delete: if isSanta();
-      allow update: if isSanta() || (isSister() && id == myId() && sisterBalance());
+      allow create: if isSanta() || (isSister() && userId == myId() && request.resource.data.get('balance', 0) == 0);
+      allow delete: if isSanta();
+      allow update: if isSanta() || (isSister() && userId == myId() && sisterBalance());
     }
 
-    match /config/{id} {
+    match /config/{docId} {
       allow read: if signedIn();
       allow write: if isSanta();
     }
@@ -90,82 +144,111 @@ service cloud.firestore {
       allow read, write: if signedIn() && request.auth.uid == uid;
     }
 
-    match /tasks/{id} {
+    match /tasks/{taskId} {
       allow read: if signedIn();
       allow create, delete: if isSanta();
-      allow update: if isSanta() || (isSister()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneBy'])
+      allow update: if isSanta() || (
+        isSister()
+        && resource.data.get('status', 'new') != 'wait'
+        && changed().hasOnly(['status', 'doneBy'])
         && request.resource.data.status == 'wait'
-        && request.resource.data.doneBy == myId());
+        && request.resource.data.doneBy == myId()
+      );
     }
 
-    match /gifts/{id} {
+    match /gifts/{giftId} {
       allow read: if signedIn();
       allow write: if isSanta();
     }
-    match /giftSecrets/{id} {
+
+    match /giftSecrets/{giftId} {
       allow read: if isSanta() || (isSister() && shopOpen());
       allow write: if isSanta();
     }
 
-    match /orders/{id} {
+    match /orders/{orderId} {
       allow read: if isSanta() || (isSister() && resource.data.userId == myId());
-      allow create: if isSister() && shopOpen()
+      allow create: if isSanta() || (
+        isSister()
+        && shopOpen()
         && request.resource.data.userId == myId()
         && request.resource.data.status == 'new'
-        && request.resource.data.price == get(/databases/$(database)/documents/gifts/$(request.resource.data.giftId)).data.price;
+        && exists(/databases/$(database)/documents/gifts/$(request.resource.data.giftId))
+        && request.resource.data.price == get(/databases/$(database)/documents/gifts/$(request.resource.data.giftId)).data.price
+      );
       allow update, delete: if isSanta();
     }
 
-    match /ideas/{id} {
+    match /ideas/{ideaId} {
       allow read: if isSanta() || (isSister() && resource.data.userId == myId());
-      allow create: if isSister() && request.resource.data.userId == myId()
-        && request.resource.data.status == 'wait';
+      allow create: if isSanta() || (
+        isSister()
+        && request.resource.data.userId == myId()
+        && request.resource.data.status == 'wait'
+      );
       allow update, delete: if isSanta();
     }
 
-    match /items/{id} {
+    match /items/{itemId} {
       allow read: if isSanta() || (isSister() && resource.data.userId == myId());
       allow create, delete: if isSanta();
-      allow update: if isSanta()
-        || (isSister() && resource.data.userId == myId() && sisterItemUpdate());
+      allow update: if isSanta() || sisterItemUpdate();
     }
 
-    match /hints/{id} {
-      allow read: if isSanta() || (isSister()
-        && get(/databases/$(database)/documents/items/$(id)).data.userId == myId()
-        && get(/databases/$(database)/documents/items/$(id)).data.get('hintBought', false) == true);
+    match /hints/{itemId} {
+      allow read: if isSanta() || (
+        isSister()
+        && exists(/databases/$(database)/documents/items/$(itemId))
+        && get(/databases/$(database)/documents/items/$(itemId)).data.userId == myId()
+        && get(/databases/$(database)/documents/items/$(itemId)).data.get('hintBought', false) == true
+      );
       allow write: if isSanta();
     }
 
-    match /photos/{id} {
+    match /photos/{photoId} {
       allow read: if isSanta() || (isSister() && resource.data.userId == myId());
-      allow create: if isSister() && request.resource.data.userId == myId()
-        && get(/databases/$(database)/documents/items/$(request.resource.data.itemId)).data.userId == myId();
+      allow create: if isSanta() || (
+        isSister()
+        && request.resource.data.userId == myId()
+        && request.resource.data.data is string
+        && request.resource.data.data.size() <= 700000
+        && get(/databases/$(database)/documents/items/$(request.resource.data.itemId)).data.userId == myId()
+        && get(/databases/$(database)/documents/items/$(request.resource.data.itemId)).data.kind == 'task'
+        && get(/databases/$(database)/documents/items/$(request.resource.data.itemId)).data.get('status', 'new') == 'new'
+      );
+      allow update, delete: if isSanta();
+    }
+
+    match /blocks/{blockId} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow create, update: if isSanta() || (
+        isSister()
+        && blockId.matches(myId() + '_.*')
+        && request.resource.data.get('userId', myId()) == myId()
+        && request.time.toMillis() >= request.resource.data.get('opensAt', 0)
+        && request.time.toMillis() < request.resource.data.get('closesAt', 9999999999999)
+      );
       allow delete: if isSanta();
     }
 
-    match /blocks/{id} {
+    match /penalties/{penaltyId} {
       allow read: if isSanta() || (isSister() && resource.data.userId == myId());
-      allow create: if isSister() && request.resource.data.userId == myId()
-        && id.matches(myId() + '_.*')
-        && request.time.toMillis() >= request.resource.data.opensAt
-        && request.time.toMillis() <= request.resource.data.closesAt;
-      allow write: if isSanta();
-    }
-
-    match /penalties/{id} {
-      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
-      allow create: if isSanta() || (isSister()
+      allow create: if isSanta() || (
+        isSister()
         && request.resource.data.userId == myId()
-        && id.matches(myId() + '_.*')
-        && getAfter(/databases/$(database)/documents/users/$(myId())).data.get('refPen', '') == id);
-      allow update: if isSanta() || (isSister() && resource.data.userId == myId()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen']));
+        && penaltyId == myId() + '_' + request.resource.data.day + '_' + request.resource.data.kind
+        && request.resource.data.amount >= 0
+        && request.resource.data.amount <= 5
+        && !exists(/databases/$(database)/documents/blocks/$(penaltyId))
+        && getAfter(/databases/$(database)/documents/users/$(myId())).data.get('refPen', '') == penaltyId
+      );
+      allow update: if isSanta() || (
+        isSister()
+        && resource.data.userId == myId()
+        && changed().hasOnly(['seen'])
+        && request.resource.data.seen == true
+      );
       allow delete: if isSanta();
     }
   }
 }
-```
-
----
