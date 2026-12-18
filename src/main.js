@@ -86,7 +86,7 @@ function render() {
   appEl.innerHTML = renderApp();
   restoreKept(appEl);
   if (keepId) {
-    const el = appEl.querySelector(`[data-keep="${keepId}"]`);
+ const el = appEl.querySelector('[data-keep="' + keepId + '"]');
     if (el) {
       el.focus();
       try { el.setSelectionRange(s1, s2); } catch (e) { /* не страшно */ }
