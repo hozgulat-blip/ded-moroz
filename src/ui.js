@@ -50,7 +50,7 @@ export function phase(day, kind, t = now()) {
 }
 export function windowText(kind) {
   const K = KINDS[kind];
-  return `${K.from}:00–${K.to === 24 ? "23:59" : K.to + ":00"}`;
+  return K.from + ":00-" + (K.to === 24 ? "23:59" : K.to + ":00");
 }
 
 // ---- Форматирование ----
