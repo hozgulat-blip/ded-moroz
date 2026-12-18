@@ -5,13 +5,28 @@ import * as db from "./data/index.js";
 import { SANTA, SISTERS } from "./config.js";
 import { renderApp, renderModal } from "./views.js";
 import {
-  now, setServerOffset, dayOf, phase, blockWindow, KINDS, KIND_ORDER,
-  fromChelInput, fmtCountdown, fmtClock, toast, compressImage, HINT_COST,
+  now,
+  setServerOffset,
+  dayOf,
+  phase,
+  blockWindow,
+  KINDS,
+  KIND_ORDER,
+  fromChelInput,
+  fmtCountdown,
+  fmtClock,
+  toast,
+  compressImage,
+  HINT_COST,
 } from "./ui.js";
 
 // ---------- Куда рисуем ----------
-const appEl = document.getElementById("app") ||
-  document.body.appendChild(Object.assign(document.createElement("div"), { id: "app" }));
+let appEl = document.getElementById("app");
+if (!appEl) {
+  appEl = document.createElement("div");
+  appEl.id = "app";
+  document.body.appendChild(appEl);
+}
 let modalEl = document.getElementById("modal-root");
 if (!modalEl) {
   modalEl = document.createElement("div");
@@ -19,25 +34,42 @@ if (!modalEl) {
   document.body.appendChild(modalEl);
 }
 
-const EMPTY = {
-  tab: null, users: [], tasks: [], gifts: [], giftSecrets: [], orders: [], ideas: [],
-  items: [], blocks: [], penalties: [], hints: {}, drafts: {},
-  shop: { open: false, opensAt: null, openedAt: null }, shopOpen: false,
-  clockOk: false, modal: null, error: "",
-};
+function emptyState() {
+  return {
+    tab: null,
+    users: [],
+    tasks: [],
+    gifts: [],
+    giftSecrets: [],
+    orders: [],
+    ideas: [],
+    items: [],
+    blocks: [],
+    penalties: [],
+    hints: {},
+    drafts: {},
+    shop: { open: false, opensAt: null, openedAt: null },
+    shopOpen: false,
+    clockOk: false,
+    modal: null,
+    error: "",
+  };
+}
 
 let unsubs = [];
 let secretsUnsub = null;
 let secretsRetryAt = 0;
 let loaded = { items: false, blocks: false, penalties: false };
 let currentUid = null;
-const kept = {};            // что набрано в полях (чтобы не терялось при обновлении экрана)
+const kept = {}; // что набрано в полях (чтобы не терялось при обновлении экрана)
 const errShown = {};
 const penaltyBusy = new Set();
 const hintLoading = new Set();
 
 // ---------- Ошибки ----------
-const bad = (t) => Object.assign(new Error(t), { friendly: true });
+function bad(text) {
+  return Object.assign(new Error(text), { friendly: true });
+}
 function msg(e) {
   if (e && e.friendly) return e.message;
   const c = String((e && (e.code || e.message)) || e);
@@ -49,6 +81,7 @@ function msg(e) {
   if (/network|unavailable|offline/i.test(c)) return "Нет связи с интернетом";
   return "Ошибка: " + c;
 }
+
 let busy = false;
 async function run(fn, okText) {
   if (busy) return;
@@ -64,33 +97,61 @@ async function run(fn, okText) {
   }
 }
 
+function findById(list, id) {
+  return list.find(function (x) {
+    return x.id === id;
+  });
+}
+
 // ---------- Рисование ----------
 let lastModal = null;
 let lastSig = "";
+
 function phaseSig(t) {
   const day = dayOf(t);
-  return day + KIND_ORDER.map((k) => phase(day, k, t)[0]).join("");
+  return (
+    day +
+    KIND_ORDER.map(function (k) {
+      return phase(day, k, t)[0];
+    }).join("")
+  );
 }
+
 function restoreKept(root) {
-  root.querySelectorAll("[data-keep]").forEach((el) => {
+  root.querySelectorAll("[data-keep]").forEach(function (el) {
     const v = kept[el.dataset.keep];
     if (v !== undefined) el.value = v;
   });
 }
+
 function render() {
   const a = document.activeElement;
   const keepId = a && a.dataset && a.dataset.keep && appEl.contains(a) ? a.dataset.keep : null;
-  const s1 = keepId ? a.selectionStart : null;
-  const s2 = keepId ? a.selectionEnd : null;
+  let s1 = null;
+  let s2 = null;
+  if (keepId) {
+    try {
+      s1 = a.selectionStart;
+      s2 = a.selectionEnd;
+    } catch (e) {
+      s1 = null;
+    }
+  }
+  const sy = window.scrollY;
   appEl.innerHTML = renderApp();
   restoreKept(appEl);
   if (keepId) {
- const el = appEl.querySelector('[data-keep="' + keepId + '"]');
+    const el = appEl.querySelector('[data-keep="' + keepId + '"]');
     if (el) {
       el.focus();
-      try { el.setSelectionRange(s1, s2); } catch (e) { /* не страшно */ }
+      try {
+        if (s1 !== null) el.setSelectionRange(s1, s2);
+      } catch (e) {
+        /* не страшно */
+      }
     }
   }
+  window.scrollTo(0, sy);
   if (state.modal !== lastModal) {
     lastModal = state.modal;
     modalEl.innerHTML = renderModal();
@@ -99,37 +160,51 @@ function render() {
 }
 subscribe(render);
 
-// ---------- Серверное время ----------
+// ---------- Время ----------
 async function syncClockSafe() {
   if (!currentUid) return;
   try {
     const off = await Promise.race([
       db.syncClock(currentUid),
-      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 8000)),
+      new Promise(function (_, reject) {
+        setTimeout(function () {
+          reject(new Error("timeout"));
+        }, 8000);
+      }),
     ]);
     setServerOffset(off);
     setState({ clockOk: true });
+    afterData();
   } catch (e) {
     console.warn("clock", e);
   }
 }
 
 // ---------- Магазин ----------
-function refreshShopOpen() {
-  const s = state.shop || {};
-  const open = !!s.open || (!!s.opensAt && now() >= s.opensAt);
+function refreshShop() {
+  const s = state.shop;
+  const open = !!(s.open || (s.opensAt && now() >= s.opensAt));
   if (open !== state.shopOpen) setState({ shopOpen: open });
   syncSecrets();
 }
+
 function syncSecrets() {
   const u = state.user;
-  const want = u && (u.role === "santa" || state.shopOpen);
+  if (!u) return;
+  const want = u.role === "santa" || state.shopOpen;
   if (want && !secretsUnsub && Date.now() >= secretsRetryAt) {
-    secretsUnsub = db.watch("giftSecrets", [], (l) => setState({ giftSecrets: l }), () => {
-      if (secretsUnsub) secretsUnsub();
-      secretsUnsub = null;
-      secretsRetryAt = Date.now() + 4000;
-    });
+    secretsUnsub = db.watch(
+      "giftSecrets",
+      null,
+      function (list) {
+        setState({ giftSecrets: list });
+      },
+      function (err) {
+        console.warn("giftSecrets", err);
+        secretsUnsub = null;
+        secretsRetryAt = Date.now() + 4000;
+      }
+    );
   } else if (!want && secretsUnsub) {
     secretsUnsub();
     secretsUnsub = null;
@@ -140,425 +215,749 @@ function syncSecrets() {
 // ---------- Штрафы ----------
 function checkPenalties() {
   const u = state.user;
-  if (!u || !state.clockOk || !(loaded.items && loaded.blocks && loaded.penalties)) return;
+  if (!u || !state.clockOk) return;
+  if (!(loaded.items && loaded.blocks && loaded.penalties)) return;
   const t = now();
   const groups = {};
-  state.items.forEach((it) => {
-    if (it.createdAt == null || t < it.closesAt) return; // окно ещё не закончилось
-    if (it.createdAt >= it.opensAt) return;             // создано уже после начала окна
-  groups[it.userId + "_" + it.day + "_" + it.kind] = it;
+  state.items.forEach(function (it) {
+    if (!KINDS[it.kind] || !it.userId || !it.day) return;
+    if (!it.opensAt || !it.closesAt || it.createdAt == null) return;
+    if (t < it.closesAt) return; // окно ещё не закончилось
+    if (it.createdAt >= it.opensAt) return; // создано уже после начала окна
+    groups[it.userId + "_" + it.day + "_" + it.kind] = it;
   });
-  Object.keys(groups).forEach((key) => {
-    if (state.blocks.some((b) => b.id === key)) return;
-    if (state.penalties.some((p) => p.id === key)) return;
+  Object.keys(groups).forEach(function (key) {
+    const hasBlock = state.blocks.some(function (b) {
+      return b.id === key;
+    });
+    if (hasBlock) return;
+    const hasPen = state.penalties.some(function (p) {
+      return p.id === key;
+    });
+    if (hasPen) return;
     if (penaltyBusy.has(key)) return;
     penaltyBusy.add(key);
     const it = groups[key];
     db.applyPenalty(it.userId, it.day, it.kind)
-      .catch((e) => console.warn("penalty", e))
-      .finally(() => penaltyBusy.delete(key));
+      .catch(function (e) {
+        console.warn("penalty", e);
+      })
+      .finally(function () {
+        penaltyBusy.delete(key);
+      });
   });
 }
+
 function checkNotices() {
   const u = state.user;
-  if (!u || u.role !== "sister" || state.modal) return;
-  if (state.penalties.some((p) => p.userId === u.id && !p.seen)) {
+  if (!u || u.role !== "sister") return;
+  const mine = state.penalties.filter(function (p) {
+    return p.userId === u.id && !p.seen;
+  });
+  mine.forEach(function (p) {
+    if (!(p.amount > 0)) {
+      db.updateDoc("penalties", p.id, { seen: true }).catch(function () {});
+    }
+  });
+  const real = mine.filter(function (p) {
+    return p.amount > 0;
+  });
+  if (real.length && !state.modal) {
     setState({ modal: { type: "penalty", sticky: true } });
   }
 }
+
+// ---------- Подсказки ----------
 function loadHints() {
-  if (!state.user || state.user.role !== "sister") return;
-  state.items.forEach((i) => {
-    if (i.hintBought && state.hints[i.id] === undefined && !hintLoading.has(i.id)) {
-      hintLoading.add(i.id);
-      db.getOne("hints", i.id)
-        .then((h) => setState({ hints: { ...state.hints, [i.id]: h ? h.text : "" } }))
-        .catch(() => {})
-        .finally(() => hintLoading.delete(i.id));
-    }
+  const u = state.user;
+  if (!u || u.role !== "sister") return;
+  state.items.forEach(function (it) {
+    if (it.kind !== "test" || !it.hintBought) return;
+    if (state.hints[it.id] !== undefined || hintLoading.has(it.id)) return;
+    hintLoading.add(it.id);
+    db.getOne("hints", it.id)
+      .then(function (h) {
+        const hs = Object.assign({}, state.hints);
+        hs[it.id] = h ? h.text : "(подсказка пока не написана)";
+        setState({ hints: hs });
+      })
+      .catch(function (e) {
+        console.warn("hint", e);
+        const hs = Object.assign({}, state.hints);
+        hs[it.id] = "Не удалось загрузить подсказку";
+        setState({ hints: hs });
+      })
+      .finally(function () {
+        hintLoading.delete(it.id);
+      });
   });
 }
+
 function afterData() {
   checkPenalties();
   checkNotices();
   loadHints();
 }
-function dataError(col, e) {
-  if (errShown[col]) return;
-  errShown[col] = true;
-  toast("Нет доступа к данным: " + col);
-}
 
 // ---------- Сессия ----------
-function stopSession() {
-  unsubs.forEach((f) => f());
-  unsubs = [];
-  if (secretsUnsub) secretsUnsub();
-  secretsUnsub = null;
-  loaded = { items: false, blocks: false, penalties: false };
+function onWatchError(col, err) {
+  console.warn(col, err);
+  if (errShown[col]) return;
+  errShown[col] = true;
+  toast("Нет доступа к данным: " + col + " (проверьте правила Firestore)");
 }
+
+function sub(col, filters, key, flag) {
+  unsubs.push(
+    db.watch(
+      col,
+      filters,
+      function (list) {
+        const patch = {};
+        patch[key] = list;
+        if (flag) loaded[flag] = true;
+        setState(patch);
+        afterData();
+      },
+      function (err) {
+        onWatchError(col, err);
+      }
+    )
+  );
+}
+
+function stopSession() {
+  unsubs.forEach(function (u) {
+    try {
+      u();
+    } catch (e) {
+      /* ничего */
+    }
+  });
+  unsubs = [];
+  if (secretsUnsub) {
+    try {
+      secretsUnsub();
+    } catch (e) {
+      /* ничего */
+    }
+    secretsUnsub = null;
+  }
+  secretsRetryAt = 0;
+  loaded = { items: false, blocks: false, penalties: false };
+  currentUid = null;
+  Object.keys(kept).forEach(function (k) {
+    delete kept[k];
+  });
+  Object.keys(errShown).forEach(function (k) {
+    delete errShown[k];
+  });
+  penaltyBusy.clear();
+  hintLoading.clear();
+}
+
 async function setupWorkshop() {
   try {
     for (const s of SISTERS) {
       const u = await db.getOne("users", s.id);
-      if (!u) await db.setDoc("users", s.id, { name: s.name, balance: 0 });
+      if (!u) await db.setDoc("users", s.id, { name: s.name, email: s.email, balance: 0 });
     }
   } catch (e) {
     console.warn("setup", e);
   }
 }
-function startSession(user, fbUser) {
-  currentUid = fbUser.uid;
-  loaded = { items: false, blocks: false, penalties: false };
-  setState({
-    ...EMPTY, user, ready: true,
-    tab: user.role === "santa" ? "check" : "today",
-    modal: user.role === "sister" ? { type: "warn", sticky: true } : null,
-  });
+
+function startSession(user, uid) {
+  currentUid = uid;
+  const sister = user.role === "sister";
+  setState(
+    Object.assign(emptyState(), {
+      user: user,
+      ready: true,
+      tab: sister ? "today" : "check",
+      modal: sister ? { type: "warn", sticky: true } : null,
+    })
+  );
   syncClockSafe();
-  if (user.role === "santa") setupWorkshop();
-  const mine = user.role === "sister" ? [["userId", "==", user.id]] : [];
-  const sub = (col, filters, key) =>
-    unsubs.push(db.watch(col, filters, (l) => {
-      if (key in loaded) loaded[key] = true;
-      setState({ [key]: l });
-      afterData();
-    }, (e) => dataError(col, e)));
-  sub("users", [], "users");
-  sub("tasks", [], "tasks");
-  sub("gifts", [], "gifts");
+  const mine = sister ? [["userId", "==", user.id]] : null;
+  if (!sister) {
+    setupWorkshop();
+    unsubs.push(
+      db.watch(
+        "hints",
+        null,
+        function (list) {
+          const map = {};
+          list.forEach(function (h) {
+            map[h.id] = h.text;
+          });
+          setState({ hints: map });
+        },
+        function (err) {
+          onWatchError("hints", err);
+        }
+      )
+    );
+  }
+  sub("users", null, "users");
+  sub("tasks", null, "tasks");
+  sub("gifts", null, "gifts");
   sub("orders", mine, "orders");
   sub("ideas", mine, "ideas");
-  sub("items", mine, "items");
-  sub("blocks", mine, "blocks");
-  sub("penalties", mine, "penalties");
-  unsubs.push(db.watchDoc("config", "shop", (d) => {
-    setState({ shop: d || { open: false, opensAt: null, openedAt: null } });
-    refreshShopOpen();
-  }, (e) => dataError("config", e)));
-  if (user.role === "santa") {
-    unsubs.push(db.watch("hints", [], (l) => {
-      const m = {};
-      l.forEach((h) => { m[h.id] = h.text; });
-      setState({ hints: m });
-    }, (e) => dataError("hints", e)));
-  }
+  sub("items", mine, "items", "items");
+  sub("blocks", mine, "blocks", "blocks");
+  sub("penalties", mine, "penalties", "penalties");
+  unsubs.push(
+    db.watchDoc(
+      "config",
+      "shop",
+      function (d) {
+        const shop = d
+          ? { open: !!d.open, opensAt: d.opensAt || null, openedAt: d.openedAt || null }
+          : { open: false, opensAt: null, openedAt: null };
+        setState({ shop: shop });
+        refreshShop();
+      },
+      function (err) {
+        onWatchError("config", err);
+      }
+    )
+  );
+  refreshShop();
 }
 
-db.onAuth((fbUser) => {
-  stopSession();
+// ---------- Вход ----------
+db.onAuth(function (fbUser) {
   if (!fbUser) {
-    currentUid = null;
-    setState({ ...EMPTY, user: null, ready: true });
+    stopSession();
+    setState(Object.assign(emptyState(), { user: null, ready: true }));
     return;
   }
-  const email = (fbUser.email || "").toLowerCase();
+  if (currentUid === fbUser.uid && state.user) return;
+  const email = fbUser.email || "";
   let user = null;
   if (email === SANTA.email) {
-    user = { role: "santa", id: "santa", name: SANTA.name, email };
+    user = { role: "santa", id: "santa", name: SANTA.name, email: email };
   } else {
-    const s = SISTERS.find((x) => x.email === email);
-    if (s) user = { role: "sister", id: s.id, name: s.name, email };
+    const s = SISTERS.find(function (x) {
+      return x.email === email;
+    });
+    if (s) user = { role: "sister", id: s.id, name: s.name, email: email };
   }
   if (!user) {
-    db.signOut();
+    // например, старый анонимный вход
+    db.signOut().catch(function () {});
     return;
   }
-  startSession(user, fbUser);
+  stopSession();
+  startSession(user, fbUser.uid);
 });
 
 // ---------- Секундный таймер ----------
-setInterval(() => {
+setInterval(function () {
+  if (!state.user) return;
   const t = now();
-  document.querySelectorAll("[data-countdown]").forEach((el) => {
+  document.querySelectorAll("[data-countdown]").forEach(function (el) {
     el.textContent = fmtCountdown(Number(el.dataset.countdown) - t);
   });
-  document.querySelectorAll("[data-clock]").forEach((el) => { el.textContent = fmtClock(t); });
-  if (state.user) {
-    refreshShopOpen();
-    if (phaseSig(t) !== lastSig) {
-      render();
-      checkPenalties();
-    }
+  document.querySelectorAll("[data-clock]").forEach(function (el) {
+    el.textContent = fmtClock(t);
+  });
+  refreshShop();
+  if (phaseSig(t) !== lastSig) {
+    render();
+    checkPenalties();
   }
 }, 1000);
-setInterval(checkPenalties, 20000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) syncClockSafe(); });
 
-// ---------- Нажатия ----------
-const findItem = (id) => state.items.find((i) => i.id === id);
-const closeModal = () => { setState({ modal: null }); checkNotices(); };
+setInterval(function () {
+  if (!state.user) return;
+  if (!state.clockOk) syncClockSafe();
+  checkPenalties();
+}, 20000);
 
+document.addEventListener("visibilitychange", function () {
+  if (!document.hidden && state.user) syncClockSafe();
+});
+
+// ---------- Действия (кнопки с data-action) ----------
 const actions = {
-  tab: (d) => { setState({ tab: d.tab }); window.scrollTo(0, 0); },
-  logout: () => db.signOut(),
-  closeModal,
-  ackWarn: closeModal,
-  dismissPenalty: () => {
+  // навигация и окна
+  tab: function (el) {
+    setState({ tab: el.dataset.tab });
+  },
+  logout: function () {
+    db.signOut().catch(function () {});
+  },
+  closeModal: function (el, e) {
+    if (state.modal && state.modal.sticky) return;
+    if (el.dataset.backdrop !== undefined && e.target !== el) return;
+    setState({ modal: null });
+  },
+  ackWarn: function () {
+    setState({ modal: null });
+    checkNotices();
+  },
+  dismissPenalty: function () {
     const u = state.user;
-    state.penalties.filter((p) => p.userId === u.id && !p.seen)
-      .forEach((p) => db.updateDoc("penalties", p.id, { seen: true }).catch(() => {}));
-    setState({ modal: null });
-  },
-
-  // ----- сестра -----
-  startBlock: (d) => run(async () => {
-    const day = dayOf();
-    if (phase(day, d.kind) !== "open") throw bad("Сейчас это окно закрыто");
-    const w = blockWindow(day, d.kind);
-    await db.startBlock(state.user.id, day, d.kind, w.opensAt, w.closesAt);
-  }),
-  answerTest: (d) => run(async () => {
-    const it = findItem(d.id);
-    const el = document.querySelector(`[data-keep="ans_${d.id}"]`);
-    const text = ((el && el.value) || kept["ans_" + d.id] || "").trim();
-    if (!text) throw bad("Сначала напишите ответ");
-    if (phase(it.day, "test") !== "open") throw bad("Время теста вышло");
-    if (!confirm("Отправить ответ? Изменить его потом будет нельзя.")) return false;
-    await db.answerTest(it.id, text, now());
-    delete kept["ans_" + d.id];
-  }, "Ответ отправлен ✅"),
-  buyHint: (d) => run(async () => {
-    if (!confirm(`Купить подсказку за ${HINT_COST} ❄?`)) return false;
-    await db.buyHint(d.id);
-  }, "Подсказка куплена 💡"),
-  pickQuiz: (d) => run(async () => {
-    const it = findItem(d.id);
-    if (phase(it.day, "quiz") !== "open") throw bad("Время викторины вышло");
-    if (!confirm("Выбрать этот ответ? Изменить нельзя.")) return false;
-    const ok = await db.answerQuiz(it.id, Number(d.idx), now());
-    toast(ok ? `Верно! +${it.reward} ❄` : "Неверно 😔");
-    return false;
-  }),
-  removePhoto: (d) => {
-    const cur = [...(state.drafts[d.id] || [])];
-    cur.splice(Number(d.idx), 1);
-    setState({ drafts: { ...state.drafts, [d.id]: cur } });
-  },
-  submitTask: (d) => run(async () => {
-    const it = findItem(d.id);
-    const photos = state.drafts[d.id] || [];
-    if (!photos.length) throw bad("Добавьте хотя бы одно фото");
-    if (phase(it.day, "task") !== "open") throw bad("Время задания вышло");
-    if (!confirm("Отправить на проверку?")) return false;
-    await db.submitTask(it, photos, now());
-    const dr = { ...state.drafts };
-    delete dr[d.id];
-    setState({ drafts: dr });
-  }, "Отправлено на проверку ✅"),
-  doTask: (d) => run(async () => {
-    if (!confirm("Отметить дело сделанным?")) return false;
-    await db.updateDoc("tasks", d.id, { status: "wait", doneBy: state.user.id });
-  }, "Отправлено на проверку ✅"),
-  newIdea: () => setState({ modal: { type: "idea" } }),
-  orderGift: (d) => run(async () => {
-    const g = state.gifts.find((x) => x.id === d.id);
-    const s = state.giftSecrets.find((x) => x.id === d.id) || {};
-    const name = s.name || s.title || g.name || "Подарок";
-    if (!confirm(`Заказать «${name}» за ${g.price} ❄?`)) return false;
-    await db.placeOrder(state.user.id, g, name);
-  }, "Заказано! 🎁"),
-
-  // ----- Дед Мороз -----
-  reviewTest: (d) => run(() => db.reviewItem(d.id, d.ok === "1"), "Готово"),
-  openTaskReview: async (d) => {
-    setState({ modal: { type: "taskReview", id: d.id, photos: null } });
-    try {
-      const photos = await db.getAll("photos", [["itemId", "==", d.id]]);
-      if (state.modal && state.modal.id === d.id) {
-        setState({ modal: { type: "taskReview", id: d.id, photos } });
+    if (!u) return;
+    state.penalties.forEach(function (p) {
+      if (p.userId === u.id && !p.seen) {
+        db.updateDoc("penalties", p.id, { seen: true }).catch(function () {});
       }
-    } catch (e) {
-      toast(msg(e));
-    }
-  },
-  rejectTask: (d) => run(async () => {
-    await db.reviewItem(d.id, false);
-    setState({ modal: null });
-  }, "Отклонено"),
-  approveOld: (d) => run(() => db.approveTask(state.tasks.find((t) => t.id === d.id)), "Принято ✅"),
-  rejectOld: (d) => run(() => db.rejectTask(d.id), "Отклонено"),
-  rejectIdea: (d) => run(() => db.rejectIdea(d.id), "Отклонено"),
-  newItem: () => setState({ modal: { type: "newItem" } }),
-  deleteItem: (d) => run(async () => {
-    if (!confirm("Удалить это?")) return false;
-    await db.deleteItemFull(findItem(d.id));
-  }, "Удалено"),
-  newPTask: () => setState({ modal: { type: "ptask" } }),
-  deleteTask: (d) => run(async () => {
-    if (!confirm("Удалить это дело?")) return false;
-    await db.deleteDoc("tasks", d.id);
-  }, "Удалено"),
-  openGift: (d) => setState({ modal: { type: "gift", id: d.id || null } }),
-  deleteGift: (d) => run(async () => {
-    if (!confirm("Удалить подарок?")) return false;
-    await db.deleteGift(d.id);
-  }, "Удалено"),
-  openShopNow: () => run(async () => {
-    if (!confirm("Открыть магазин прямо сейчас?")) return false;
-    await db.mergeDoc("config", "shop", { open: true, openedAt: now() });
-  }, "Магазин открыт 🎄"),
-  closeShop: () => run(async () => {
-    if (!confirm("Закрыть магазин и сбросить таймер?")) return false;
-    await db.mergeDoc("config", "shop", { open: false, opensAt: null, openedAt: null });
-  }, "Магазин закрыт"),
-  doneOrder: (d) => run(() => db.updateDoc("orders", d.id, { status: "done" }), "Отмечено"),
-  refundOrder: (d) => run(async () => {
-    if (!confirm("Вернуть снежинки за этот заказ?")) return false;
-    await db.refundOrder(state.orders.find((o) => o.id === d.id));
-  }, "Снежинки возвращены"),
-  openBalance: (d) => setState({ modal: { type: "balance", userId: d.id } }),
-};
-
-document.addEventListener("click", (e) => {
-  const el = e.target.closest("[data-action]");
-  if (el && !el.disabled) {
-    const fn = actions[el.dataset.action];
-    if (fn) fn(el.dataset, el, e);
-    return;
-  }
-  if (e.target.classList && e.target.classList.contains("overlay") && state.modal && !state.modal.sticky) {
-    closeModal();
-  }
-});
-
-document.addEventListener("input", (e) => {
-  const k = e.target.dataset && e.target.dataset.keep;
-  if (k) kept[k] = e.target.value;
-});
-
-document.addEventListener("change", async (e) => {
-  const t = e.target;
-  if (t.matches("[data-kindswitch]")) {
-    t.closest("form").dataset.kind = t.value;
-    return;
-  }
-  if (t.matches("input[data-photo]")) {
-    const id = t.dataset.photo;
-    const files = [...t.files];
-    t.value = "";
-    const cur = [...(state.drafts[id] || [])];
-    const room = 6 - cur.length;
-    if (files.length > room) toast("Максимум 6 фото");
-    if (room > 0 && files.length) toast("Обрабатываю фото…");
-    for (const f of files.slice(0, Math.max(0, room))) {
-      try { cur.push(await compressImage(f)); } catch (err) { toast("Не удалось обработать фото"); }
-    }
-    setState({ drafts: { ...state.drafts, [id]: cur } });
-  }
-});
-
-// ---------- Формы ----------
-const forms = {
-  login: async (f, fd) => {
-    const who = fd.get("who");
-    const pw = fd.get("pw");
-    const email = who === "santa" ? SANTA.email : (SISTERS.find((s) => s.id === who) || {}).email;
-    if (!pw) { setState({ error: "Введите пароль" }); return; }
-    try {
-      setState({ error: "" });
-      await db.signIn(email, pw);
-      delete kept.login_pw;
-    } catch (e) {
-      setState({ error: msg(e) });
-    }
-  },
-  idea: (f, fd) => run(async () => {
-    const name = (fd.get("name") || "").trim();
-    if (!name) throw bad("Напишите, что хотите");
-    await db.addDoc("ideas", {
-      userId: state.user.id, name, note: (fd.get("note") || "").trim(), status: "wait", createdAt: now(),
     });
     setState({ modal: null });
-  }, "Идея отправлена 💡"),
-  approveIdea: (f, fd) => run(async () => {
-    const price = Math.round(Number(fd.get("price")));
-    if (!(price >= 1)) throw bad("Укажите цену от 1 ❄");
-    await db.approveIdea(state.ideas.find((i) => i.id === f.dataset.id), price);
-    delete kept["price_" + f.dataset.id];
-  }, "Идея одобрена"),
-  acceptTask: (f, fd) => run(async () => {
-    const reward = Math.round(Number(fd.get("reward")));
-    if (!(reward >= 0)) throw bad("Награда — число от 0");
-    await db.reviewItem(f.dataset.id, true, reward);
-    setState({ modal: null });
-  }, "Принято ✅"),
-  newItem: (f, fd, e) => run(async () => {
-    const kind = fd.get("kind");
-    const day = fd.get("day");
-    const who = fd.get("who");
-    const title = (fd.get("title") || "").trim();
-    const reward = Math.round(Number(fd.get("reward")));
-    if (!day) throw bad("Выберите дату");
-    if (!title) throw bad("Напишите текст");
-    if (!(reward >= 1)) throw bad("Награда — от 1 ❄");
-    const w = blockWindow(day, kind);
-    if (now() >= w.closesAt) throw bad("Время этого блока уже прошло — выберите другую дату");
-    const item = {
-      kind, day, title, description: "", reward, opensAt: w.opensAt, closesAt: w.closesAt,
-      status: "new", createdAt: now(),
-    };
-    let hint = "";
-    if (kind === "test") {
-      hint = (fd.get("hint") || "").trim();
-      item.hasHint = !!hint;
-      item.hintBought = false;
+  },
+
+  // сестра
+  startBlock: function (el) {
+    const day = el.dataset.day;
+    const kind = el.dataset.kind;
+    return run(async function () {
+      if (phase(day, kind, now()) !== "open") throw bad("Сейчас это окно закрыто");
+      const w = blockWindow(day, kind);
+      await db.startBlock(state.user.id, day, kind, w.opensAt, w.closesAt);
+    });
+  },
+  answerTest: function (el) {
+    const id = el.dataset.id;
+    const it = findById(state.items, id);
+    if (!it) return;
+    const text = String(kept["ans_" + id] || "").trim();
+    if (!text) {
+      toast("Напишите ответ");
+      return;
     }
-    if (kind === "task") item.description = (fd.get("description") || "").trim();
-    if (kind === "quiz") {
-      const raw = [0, 1, 2, 3].map((i) => ({ t: (fd.get("o" + i) || "").trim(), i })).filter((o) => o.t);
-      if (raw.length < 2) throw bad("Нужно минимум 2 варианта ответа");
-      const pos = raw.findIndex((o) => o.i === Number(fd.get("correct")));
-      if (pos < 0) throw bad("Правильный ответ должен быть среди заполненных вариантов");
-      item.options = raw.map((o) => o.t);
-      item.correct = pos;
+    if (!confirm("Отправить ответ? После отправки его нельзя изменить.")) return;
+    return run(async function () {
+      if (phase(it.day, it.kind, now()) !== "open") throw bad("Время теста вышло");
+      await db.answerTest(id, text, now());
+      delete kept["ans_" + id];
+    }, "Ответ отправлен ✅");
+  },
+  buyHint: function (el) {
+    const id = el.dataset.id;
+    if (!confirm("Подсказка стоит " + HINT_COST + " ❄. Купить?")) return;
+    return run(async function () {
+      await db.buyHint(id);
+      loadHints();
+    }, "Подсказка куплена 💡");
+  },
+  pickQuiz: function (el) {
+    const id = el.dataset.id;
+    const i = Number(el.dataset.i);
+    const it = findById(state.items, id);
+    if (!it) return;
+    return run(async function () {
+      if (phase(it.day, it.kind, now()) !== "open") throw bad("Время викторины вышло");
+      const ok = await db.answerQuiz(id, i, now());
+      toast(ok ? "Верно! +" + it.reward + " ❄" : "Неверно 🙈");
+      return false;
+    });
+  },
+  removePhoto: function (el) {
+    const id = el.dataset.id;
+    const n = Number(el.dataset.n);
+    const cur = (state.drafts[id] || []).slice();
+    cur.splice(n, 1);
+    const d = Object.assign({}, state.drafts);
+    d[id] = cur;
+    setState({ drafts: d });
+  },
+  submitTask: function (el) {
+    const id = el.dataset.id;
+    const it = findById(state.items, id);
+    if (!it) return;
+    const photos = state.drafts[id] || [];
+    if (!photos.length) {
+      toast("Добавьте хотя бы одно фото");
+      return;
     }
-    const ids = who === "all" ? SISTERS.map((s) => s.id) : [who];
-    await db.createItems(ids.map((uid) => ({ item: { ...item, userId: uid }, hint })));
-    if (e.submitter && e.submitter.value === "1") {
-      ["title", "description", "hint", "o0", "o1", "o2", "o3"].forEach((n) => {
-        const el = f.elements[n];
-        if (el) el.value = "";
+    if (!confirm("Отправить " + photos.length + " фото Деду Морозу?")) return;
+    return run(async function () {
+      if (phase(it.day, it.kind, now()) !== "open") throw bad("Время задания вышло");
+      await db.submitTask(it, photos, now());
+      const d = Object.assign({}, state.drafts);
+      delete d[id];
+      setState({ drafts: d });
+    }, "Отправлено на проверку ✅");
+  },
+  doTask: function (el) {
+    const id = el.dataset.id;
+    return run(function () {
+      return db.updateDoc("tasks", id, { status: "wait", doneBy: state.user.id });
+    }, "Отправлено на проверку ✅");
+  },
+  newIdea: function () {
+    setState({ modal: { type: "idea" } });
+  },
+  orderGift: function (el) {
+    const id = el.dataset.id;
+    if (!state.shopOpen) {
+      toast("Магазин ещё закрыт");
+      return;
+    }
+    const g = findById(state.gifts, id);
+    if (!g) return;
+    const sec = findById(state.giftSecrets, id);
+    const name = sec ? sec.name : "";
+    if (!confirm("Заказать «" + name + "» за " + g.price + " ❄?")) return;
+    return run(function () {
+      return db.placeOrder(state.user.id, id, name);
+    }, "Заказано 🎁");
+  },
+
+  // Дед Мороз
+  reviewTest: function (el) {
+    const id = el.dataset.id;
+    const ok = el.dataset.ok === "1";
+    return run(function () {
+      return db.reviewItem(id, ok, null);
+    }, ok ? "Принято ✅" : "Отклонено");
+  },
+  openTaskReview: function (el) {
+    const id = el.dataset.id;
+    return run(async function () {
+      const ph = await db.getAll("photos", [["itemId", "==", id]]);
+      ph.sort(function (a, b) {
+        return (a.createdAt || 0) - (b.createdAt || 0);
       });
-    } else {
-      setState({ modal: null });
-    }
-  }, "Добавлено ✅"),
-  ptask: (f, fd) => run(async () => {
-    const title = (fd.get("title") || "").trim();
-    const reward = Math.round(Number(fd.get("reward")));
-    if (!title) throw bad("Напишите название");
-    if (!(reward >= 1)) throw bad("Награда — от 1 ❄");
-    await db.addDoc("tasks", {
-      title, desc: (fd.get("desc") || "").trim(), reward, emoji: "✨",
-      userId: fd.get("who"), status: "open", createdAt: now(),
+      setState({
+        modal: {
+          type: "taskReview",
+          itemId: id,
+          photos: ph.map(function (p) {
+            return p.data;
+          }),
+        },
+      });
+      return false;
     });
-    setState({ modal: null });
-  }, "Добавлено ✅"),
-  gift: (f, fd) => run(async () => {
-    const name = (fd.get("name") || "").trim();
-    const price = Math.round(Number(fd.get("price")));
-    if (!name) throw bad("Напишите название");
-    if (!(price >= 1)) throw bad("Цена — от 1 ❄");
-    await db.saveGift({ id: f.dataset.id || null, name, emoji: (fd.get("emoji") || "").trim() || "🎁", price });
-    setState({ modal: null });
-  }, "Сохранено ✅"),
-  setTimer: (f, fd) => run(async () => {
-    const at = fd.get("at");
-    if (!at) throw bad("Выберите дату и время");
-    const ms = fromChelInput(at);
-    await db.mergeDoc("config", "shop", { opensAt: ms, open: false, openedAt: null });
-  }, "Таймер задан ⏰"),
-  balance: (f, fd) => run(async () => {
-    const delta = Math.round(Number(fd.get("delta")));
-    if (!delta) throw bad("Введите число, например 5 или -3");
-    await db.adjustBalance(f.dataset.id, delta);
-    setState({ modal: null });
-  }, "Баланс изменён"),
+  },
+  rejectTask: function (el) {
+    const id = el.dataset.id;
+    if (!confirm("Отклонить задание?")) return;
+    return run(async function () {
+      await db.reviewItem(id, false, null);
+      setState({ modal: null });
+    }, "Отклонено");
+  },
+  approveOld: function (el) {
+    const t = findById(state.tasks, el.dataset.id);
+    if (!t) return;
+    return run(function () {
+      return db.approveTask(t);
+    }, "Принято ✅");
+  },
+  rejectOld: function (el) {
+    const t = findById(state.tasks, el.dataset.id);
+    if (!t) return;
+    return run(function () {
+      return db.rejectTask(t);
+    }, "Отклонено");
+  },
+  rejectIdea: function (el) {
+    const id = el.dataset.id;
+    return run(function () {
+      return db.rejectIdea(id);
+    }, "Идея отклонена");
+  },
+  newItem: function (el) {
+    setState({
+      modal: {
+        type: "newItem",
+        day: el.dataset.day || dayOf(now()),
+        kind: el.dataset.kind || "test",
+      },
+    });
+  },
+  deleteItem: function (el) {
+    const id = el.dataset.id;
+    if (!confirm("Удалить? Фото и подсказка тоже удалятся.")) return;
+    return run(function () {
+      return db.deleteItemFull(id);
+    }, "Удалено");
+  },
+  newPTask: function () {
+    setState({ modal: { type: "ptask" } });
+  },
+  deleteTask: function (el) {
+    const id = el.dataset.id;
+    if (!confirm("Удалить это дело?")) return;
+    return run(function () {
+      return db.deleteDoc("tasks", id);
+    }, "Удалено");
+  },
+  openGift: function (el) {
+    setState({ modal: { type: "gift", id: el.dataset.id || null } });
+  },
+  deleteGift: function (el) {
+    const id = el.dataset.id;
+    if (!confirm("Удалить подарок?")) return;
+    return run(function () {
+      return db.deleteGift(id);
+    }, "Удалено");
+  },
+  openShopNow: function () {
+    const s = state.shop;
+    if (s.opensAt && s.opensAt > now()) {
+      if (!confirm("Таймер ещё не вышел. Открыть магазин прямо сейчас?")) return;
+    }
+    return run(function () {
+      return db.mergeDoc("config", "shop", { open: true, openedAt: now() });
+    }, "Магазин открыт 🛍️");
+  },
+  closeShop: function () {
+    if (!confirm("Закрыть магазин?")) return;
+    return run(function () {
+      return db.mergeDoc("config", "shop", { open: false, opensAt: null, openedAt: null });
+    }, "Магазин закрыт");
+  },
+  doneOrder: function (el) {
+    const id = el.dataset.id;
+    return run(function () {
+      return db.updateDoc("orders", id, { status: "done" });
+    }, "Отмечено как выдано ✅");
+  },
+  refundOrder: function (el) {
+    const o = findById(state.orders, el.dataset.id);
+    if (!o) return;
+    if (!confirm("Вернуть " + o.price + " ❄ за этот заказ?")) return;
+    return run(function () {
+      return db.refundOrder(o);
+    }, "Снежинки возвращены");
+  },
+  openBalance: function (el) {
+    setState({ modal: { type: "balance", id: el.dataset.id } });
+  },
 };
 
-document.addEventListener("submit", (e) => {
-  const f = e.target.closest("[data-form]");
+document.addEventListener("click", function (e) {
+  const el = e.target.closest ? e.target.closest("[data-action]") : null;
+  if (!el) return;
+  const fn = actions[el.dataset.action];
+  if (!fn) return;
+  if (el.tagName === "A") e.preventDefault();
+  fn(el, e);
+});
+
+// ---------- Поля ввода ----------
+document.addEventListener("input", function (e) {
+  const t = e.target;
+  if (t && t.dataset && t.dataset.keep) kept[t.dataset.keep] = t.value;
+});
+
+async function addPhotos(input) {
+  const id = input.dataset.photo;
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!files.length) return;
+  const cur = (state.drafts[id] || []).slice();
+  const room = 6 - cur.length;
+  if (room <= 0) {
+    toast("Можно не больше 6 фото");
+    return;
+  }
+  if (files.length > room) toast("Можно не больше 6 фото, лишние не добавлены");
+  else toast("Обрабатываю фото…");
+  const take = files.slice(0, room);
+  for (let i = 0; i < take.length; i++) {
+    try {
+      cur.push(await compressImage(take[i]));
+    } catch (err) {
+      toast(msg(err));
+    }
+  }
+  const d = Object.assign({}, state.drafts);
+  d[id] = cur;
+  setState({ drafts: d });
+}
+
+document.addEventListener("change", function (e) {
+  const t = e.target;
+  if (!t || !t.dataset) return;
+  if (t.dataset.keep) kept[t.dataset.keep] = t.value;
+  if (t.dataset.photo) {
+    addPhotos(t);
+    return;
+  }
+  if (t.dataset.kindswitch !== undefined) {
+    const f = t.closest("form");
+    if (f) f.dataset.kind = t.value;
+  }
+});
+
+// ---------- Формы (data-form) ----------
+const forms = {
+  login: function (f, fd) {
+    return run(async function () {
+      const who = String(fd.get("who") || "");
+      let email = "";
+      if (who === "santa") {
+        email = SANTA.email;
+      } else {
+        const s = SISTERS.find(function (x) {
+          return x.id === who;
+        });
+        if (s) email = s.email;
+      }
+      if (!email) throw bad("Выберите, кто вы");
+      const pw = String(fd.get("password") || "");
+      if (!pw) throw bad("Введите пароль");
+      await db.signIn(email, pw);
+      return false;
+    });
+  },
+  idea: function (f, fd) {
+    return run(async function () {
+      const name = String(fd.get("name") || "").trim();
+      if (!name) throw bad("Напишите, что хотите");
+      await db.addDoc("ideas", {
+        userId: state.user.id,
+        name: name,
+        status: "wait",
+        createdAt: now(),
+      });
+      setState({ modal: null });
+    }, "Идея отправлена Деду Морозу 💡");
+  },
+  approveIdea: function (f, fd) {
+    const idea = findById(state.ideas, f.dataset.id);
+    return run(async function () {
+      if (!idea) throw bad("Идея не найдена");
+      const price = Math.round(Number(fd.get("price")));
+      if (!(price >= 1)) throw bad("Цена — от 1 ❄");
+      await db.approveIdea(idea, price);
+    }, "Подарок добавлен в магазин 🎁");
+  },
+  acceptTask: function (f, fd) {
+    const id = f.dataset.id;
+    return run(async function () {
+      const reward = Math.round(Number(fd.get("reward")));
+      if (!(reward >= 0)) throw bad("Введите награду");
+      await db.reviewItem(id, true, reward);
+      setState({ modal: null });
+    }, "Принято ✅");
+  },
+  newItem: function (f, fd, e) {
+    const again = !!(e && e.submitter && e.submitter.value === "1");
+    return run(async function () {
+      const kind = String(fd.get("kind") || "test");
+      if (!KINDS[kind]) throw bad("Выберите тип");
+      const day = String(fd.get("day") || "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw bad("Выберите дату");
+      const title = String(fd.get("title") || "").trim();
+      if (!title) throw bad("Напишите текст");
+      const reward = Math.round(Number(fd.get("reward")));
+      if (!(reward >= 1)) throw bad("Награда — от 1 ❄");
+      const w = blockWindow(day, kind);
+      if (w.closesAt <= now()) throw bad("Это окно уже закончилось, выберите другой день");
+      const who = String(fd.get("who") || "all");
+      const ids =
+        who === "all"
+          ? SISTERS.map(function (s) {
+              return s.id;
+            })
+          : [who];
+      const okIds = ids.every(function (id) {
+        return SISTERS.some(function (s) {
+          return s.id === id;
+        });
+      });
+      if (!okIds) throw bad("Выберите, для кого");
+      const base = {
+        kind: kind,
+        day: day,
+        title: title,
+        description: String(fd.get("desc") || "").trim(),
+        reward: reward,
+        opensAt: w.opensAt,
+        closesAt: w.closesAt,
+      };
+      let hint = "";
+      if (kind === "test") hint = String(fd.get("hint") || "").trim();
+      if (kind === "quiz") {
+        const opts = [];
+        let correctIdx = -1;
+        const cn = Number(fd.get("correct"));
+        for (let i = 1; i <= 4; i++) {
+          const o = String(fd.get("o" + i) || "").trim();
+          if (o) {
+            if (i === cn) correctIdx = opts.length;
+            opts.push(o);
+          }
+        }
+        if (opts.length < 2) throw bad("Нужно минимум 2 варианта ответа");
+        if (correctIdx < 0) throw bad("Отметьте правильный ответ");
+        base.options = opts;
+        base.correct = correctIdx;
+      }
+      const entries = ids.map(function (id) {
+        return { item: Object.assign({ userId: id }, base), hint: hint };
+      });
+      await db.createItems(entries);
+      if (again) {
+        ["title", "desc", "hint", "o1", "o2", "o3", "o4"].forEach(function (n) {
+          const el = f.elements[n];
+          if (el) el.value = "";
+        });
+        if (f.elements.title) f.elements.title.focus();
+      } else {
+        setState({ modal: null });
+      }
+    }, "Добавлено ✅");
+  },
+  ptask: function (f, fd) {
+    return run(async function () {
+      const title = String(fd.get("title") || "").trim();
+      if (!title) throw bad("Напишите название");
+      const reward = Math.round(Number(fd.get("reward")));
+      if (!(reward >= 1)) throw bad("Награда — от 1 ❄");
+      await db.addDoc("tasks", {
+        title: title,
+        name: title,
+        emoji: "✨",
+        reward: reward,
+        status: "new",
+        doneBy: null,
+      });
+      setState({ modal: null });
+    }, "Добавлено ✅");
+  },
+  gift: function (f, fd) {
+    const id = f.dataset.id || null;
+    return run(async function () {
+      const name = String(fd.get("name") || "").trim();
+      const price = Math.round(Number(fd.get("price")));
+      if (!name) throw bad("Напишите название");
+      if (!(price >= 1)) throw bad("Цена — от 1 ❄");
+      const emoji = String(fd.get("emoji") || "").trim() || "🎁";
+      await db.saveGift({ id: id, name: name, emoji: emoji, price: price });
+      setState({ modal: null });
+    }, "Сохранено ✅");
+  },
+  setTimer: function (f, fd) {
+    return run(async function () {
+      const at = fd.get("at");
+      if (!at) throw bad("Выберите дату и время");
+      const ms = fromChelInput(String(at));
+      if (!ms) throw bad("Не удалось понять дату");
+      await db.mergeDoc("config", "shop", { opensAt: ms, open: false, openedAt: null });
+    }, "Таймер задан ⏰");
+  },
+  balance: function (f, fd) {
+    const id = f.dataset.id;
+    return run(async function () {
+      const delta = Math.round(Number(fd.get("delta")));
+      if (!delta) throw bad("Введите число, например 5 или -3");
+      await db.adjustBalance(id, delta);
+      setState({ modal: null });
+    }, "Баланс изменён");
+  },
+};
+
+document.addEventListener("submit", function (e) {
+  const f = e.target && e.target.closest ? e.target.closest("[data-form]") : null;
   if (!f) return;
   e.preventDefault();
   const h = forms[f.dataset.form];
