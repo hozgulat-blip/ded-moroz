@@ -154,7 +154,7 @@ export async function deleteItemFull(item) {
 
 // ---------- Действия сестры ----------
 export function startBlock(userId, day, kind, opensAt, closesAt) {
-  return fsSet(ref("blocks", `${userId}_${day}_${kind}`), {
+  return fsSet(ref("blocks", userId + "_" + day + "_" + kind), {
     userId, day, kind, opensAt, closesAt, startedAt: Date.now(),
   });
 }
