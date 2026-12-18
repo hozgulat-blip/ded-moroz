@@ -1,4 +1,3 @@
-```js
 // Главный файл: вход, подписки на данные, обработка нажатий.
 import "./style.css";
 import { state, setState, subscribe } from "./state.js";
@@ -147,7 +146,7 @@ function checkPenalties() {
   state.items.forEach((it) => {
     if (it.createdAt == null || t < it.closesAt) return; // окно ещё не закончилось
     if (it.createdAt >= it.opensAt) return;             // создано уже после начала окна
-    groups[`${it.userId}_${it.day}_${it.kind}`] = it;
+  groups[it.userId + "_" + it.day + "_" + it.kind] = it;
   });
   Object.keys(groups).forEach((key) => {
     if (state.blocks.some((b) => b.id === key)) return;
@@ -565,8 +564,3 @@ document.addEventListener("submit", (e) => {
   const h = forms[f.dataset.form];
   if (h) h(f, new FormData(f), e);
 });
-
-render();
-```
-
----
