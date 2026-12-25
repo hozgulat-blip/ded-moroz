@@ -3,7 +3,7 @@ import { state } from "./state.js";
 import { SISTERS } from "./config.js";
 import { streakInfo, bonusFor, DEFAULT_BONUSES } from "./streak.js";
 import { art } from "./art.js";
-import { now, dayOf, addDays, KINDS, KIND_ORDER, blockWindow, phase, windowText, esc, HINT_COST, PENALTY } from "./ui.js";
+import { now, dayOf, addDays, KINDS, KIND_ORDER, blockWindow, phase, windowText, esc, HINT_COST, PENALTY, mskDay, choreStatus } from "./ui.js";
 
 var TZ = "Asia/Yekaterinburg";
 var TZ_MSK = "Europe/Moscow";
@@ -130,6 +130,7 @@ export function renderApp() {
   } else {
     if (tab === "gifts") body = sisterGifts();
     else if (tab === "orders") body = sisterOrders();
+    else if (tab === "ideas") body = ideasTab();
     else body = sisterToday();
   }
   return header() + errBox() + '<main class="main">' + body + "</main>" + tabbar();
@@ -164,7 +165,7 @@ function tabbar() {
   var santa = state.user.role === "santa";
   var tabs = santa
     ? [["check", "✅", "Проверка"], ["tasks", "📋", "Задания"], ["gifts", "🎁", "Подарки"], ["sisters", "👧", "Сёстры"]]
-    : [["today", "❄️", "Сегодня"], ["gifts", "🎁", "Подарки"], ["orders", "📦", "Заказы"]];
+    : [["today", "❄️", "Сегодня"], ["gifts", "🎁", "Подарки"], ["orders", "📦", "Заказы"], ["ideas", "💌", "Идея Морозу"]];
   var cur = state.tab;
   if (!cur) cur = santa ? "check" : "today";
   var h = '<nav class="tabbar">';
@@ -191,33 +192,34 @@ function sisterToday() {
   h += streakCard(uid);
   KIND_ORDER.forEach(function (kind) { h += blockHtml(uid, today, kind); });
 
-  var days = {};
-  list(state.items).forEach(function (it) {
-    if (it.userId === uid && it.day && it.day < today) days[it.day] = 1;
-  });
-  var ds = Object.keys(days).sort().reverse().slice(0, 3);
-  if (ds.length) {
-    h += '<h3 class="sec">Прошлые дни</h3>';
-    ds.forEach(function (d) {
-      h += '<div class="dayhead">' + E(dayLabel(d)) + "</div>";
-      KIND_ORDER.forEach(function (kind) {
-        if (itemsOf(uid, d, kind).length) h += blockHtml(uid, d, kind);
-      });
-    });
-  }
-
-  h += '<h3 class="sec">Постоянные дела</h3>';
+  h += '<h3 class="sec">Постоянные дела · кто первый ⚡</h3>';
   var tasks = list(state.tasks);
   if (!tasks.length) h += '<div class="note">Пока дел нет.</div>';
-  tasks.forEach(function (tk) {
-    h += '<div class="card taskrow"><div class="grow"><b>' + E(tk.emoji || "✨") + " " + E(tk.title || tk.name) + "</b>" +
-      '<div class="note">+' + E(tk.reward) + " ❄</div></div>";
-    if (tk.status === "wait") {
-      h += '<span class="tag wait">⏳ ' + (tk.doneBy === uid ? "Ждёт проверки" : "Отправила " + E(userName(tk.doneBy))) + "</span>";
-    } else {
-      h += '<button class="btn small" data-action="doTask" data-id="' + E(tk.id) + '">Сделано</button>';
-    }
-    h += "</div>";
+  tasks.forEach(function (tk) { h += choreCard(tk, uid); });
+  return h;
+}
+function choreCard(tk, uid) {
+  var st = choreStatus(tk, now());
+  var mine = tk.doneBy === uid;
+  var h = '<div class="card"><div class="qtop"><b>' + E(tk.emoji || "✨") + " " + E(tk.title || tk.name) + '</b><span class="reward">+' + E(tk.reward) + " ❄</span></div>";
+  var photo = function (step, text) {
+    return '<label class="btn">📷 ' + text + '<input type="file" accept="image/*" capture="environment" hidden data-chore="' + E(tk.id) + '" data-step="' + step + '"></label>';
+  };
+  if (st === "new") h += photo("before", "Фото ДО и занять");
+  else if (st === "doing" && mine) h += photo("after", "Фото ПОСЛЕ и сдать") + '<div class="note">Успей до 00:00 МСК.</div>';
+  else if (st === "doing") h += '<span class="tag wait">🏃 Занято: ' + E(userName(tk.doneBy)) + "</span>";
+  else if (st === "wait") h += '<span class="tag wait">⏳ ' + (mine ? "Ждёт проверки" : "Сделано: " + E(userName(tk.doneBy))) + "</span>";
+  else h += '<span class="tag ok">✓ ' + E(userName(tk.doneBy)) + " · снова откроется в 00:00 МСК</span>";
+  return h + "</div>";
+}
+
+function ideasTab() {
+  var uid = state.user.id;
+  var h = '<div class="card"><h3>💌 Предложить идею Деду Морозу</h3><form data-form="appIdea">' +
+    '<textarea name="name" rows="5" required maxlength="1000" placeholder="Что добавить или изменить в приложении?" data-keep="app_idea"></textarea>' +
+    '<button class="btn big" type="submit">Отправить</button></form></div>';
+  list(state.ideas).filter(function (i) { return i.type === "app" && i.userId === uid; }).sort(byCreated).reverse().forEach(function (i) {
+    h += '<div class="card" style="word-break:break-word">' + E(i.name) + "</div>";
   });
   return h;
 }
@@ -426,7 +428,7 @@ function sisterGifts() {
 
   h += '<h3 class="sec">Мои идеи</h3>';
   h += '<button class="btn" data-action="newIdea">💡 Предложить идею</button>';
-  var ideas = list(state.ideas).filter(function (i) { return i.userId === uid; }).sort(byCreated).reverse();
+  var ideas = list(state.ideas).filter(function (i) { return i.userId === uid && i.type !== "app"; }).sort(byCreated).reverse();
   if (!ideas.length) h += '<div class="note">Идей пока нет. Видишь только ты и Дед Мороз.</div>';
   ideas.forEach(function (i) {
     var s = i.status === "ok" ? '<span class="tag ok">✓ Принята, подарок в магазине</span>'
@@ -458,7 +460,7 @@ function santaCheck() {
   var h = bonusCards();
   var count = h ? 1 : 0;
 
-  list(state.ideas).filter(function (i) { return i.status === "wait"; }).sort(byCreated).forEach(function (i) {
+  list(state.ideas).filter(function (i) { return i.status === "wait" && i.type !== "app"; }).sort(byCreated).forEach(function (i) {
     count++;
     h += '<div class="card"><div class="note">💡 Идея от ' + E(userName(i.userId)) + "</div>" +
       '<div class="desc" style="word-break:break-word"><b>' + E(i.name) + "</b></div>" +
@@ -495,9 +497,18 @@ function santaCheck() {
     h += '<div class="card"><div class="note">✨ Постоянное дело · ' + E(userName(tk.doneBy)) + "</div>" +
       "<b>" + E(tk.emoji || "✨") + " " + E(tk.title || tk.name) + "</b>" +
       '<div class="note">Награда: ' + E(tk.reward) + " ❄</div>" +
-      '<div class="row"><button class="btn small" data-action="approveOld" data-id="' + E(tk.id) + '">Принять</button>' +
+      '<div class="row"><button class="btn small ghost" data-action="openChoreReview" data-id="' + E(tk.id) + '">Фото до/после</button>' +
+      '<button class="btn small" data-action="approveOld" data-id="' + E(tk.id) + '">Принять</button>' +
       '<button class="btn small ghost" data-action="rejectOld" data-id="' + E(tk.id) + '">Отклонить</button></div></div>';
   });
+
+  list(state.ideas).filter(function (i) { return i.type === "app"; }).sort(byCreated).forEach(function (i) {
+    count++;
+    h += '<div class="card"><div class="note">💌 Предложение по приложению · ' + E(userName(i.userId)) + "</div>" +
+      '<div class="desc" style="word-break:break-word">' + E(i.name) + "</div>" +
+      '<button class="btn small" data-action="readAppIdea" data-id="' + E(i.id) + '">Убрать</button></div>';
+  });
+  h += '<button class="btn ghost" data-action="openHistory">🖼 История фото за неделю</button>';
 
   if (!count) h += '<div class="note">Проверять пока нечего ✨</div>';
   return h;
@@ -531,9 +542,10 @@ function santaTasks() {
   var set = {};
   set[today] = 1;
   set[addDays(today, 1)] = 1;
-  var from = addDays(today, -3);
+  var from = mskDay(now());
   list(state.items).forEach(function (it) { if (it.day && it.day >= from) set[it.day] = 1; });
-  var days = Object.keys(set).sort();
+  var days = Object.keys(set).sort().filter(function (d) { return d !== today; });
+  days.unshift(today);
 
   var h = '<div class="row"><button class="btn" data-action="newItem" data-day="' + E(today) + '" data-kind="test">＋ Добавить на любую дату</button></div>';
   h += '<div class="note">Окна показаны по Челябинску (ЧЛБ) и по Москве (МСК).</div>';
@@ -557,7 +569,8 @@ function santaTasks() {
   if (!tasks.length) h += '<div class="note">Пока дел нет.</div>';
   tasks.forEach(function (tk) {
     h += '<div class="card taskrow"><div class="grow"><b>' + E(tk.emoji || "✨") + " " + E(tk.title || tk.name) + "</b>" +
-      '<div class="note">+' + E(tk.reward) + " ❄</div></div>" +
+      '<div class="note">+' + E(tk.reward) + " ❄" + (choreStatus(tk, now()) === "new" ? "" : " · " + E(userName(tk.doneBy))) + "</div></div>" +
+      (choreStatus(tk, now()) === "doing" ? '<button class="btn small ghost" data-action="freeChore" data-id="' + E(tk.id) + '">Освободить</button>' : "") +
       '<button class="icon" data-action="deleteTask" data-id="' + E(tk.id) + '">🗑</button></div>';
   });
   h += '<button class="btn" data-action="newPTask">＋ Постоянное дело</button>';
@@ -650,6 +663,7 @@ function closeBtn(text) {
 export function renderModal() {
   var m = state.modal;
   if (!m || !state.user) return "";
+  if (m.type === "history" || m.type === "choreReview") return photosModal(m);
   if (m.type === "warn") return warnModal();
   if (m.type === "penalty") return penaltyModal();
   if (m.type === "idea") return ideaModal();
@@ -659,6 +673,18 @@ export function renderModal() {
   if (m.type === "gift") return giftModal(m);
   if (m.type === "balance") return balanceModal(m);
   return "";
+}
+
+function photosModal(m) {
+  var h = "<h2>" + (m.type === "history" ? "🖼 Фото за неделю" : E(m.title)) + "</h2>";
+  if (!m.photos.length) h += '<div class="note">Фото нет.</div>';
+  m.photos.forEach(function (p) {
+    var it = p.itemId ? byId(list(state.items), p.itemId) : null;
+    h += '<div class="note">' + E(userName(p.userId)) + " · " + E(p.title || (it && it.title) || "Задание") +
+      (p.phase ? (p.phase === "before" ? " · ДО" : " · ПОСЛЕ") : "") + " · " + E(chelDT(p.createdAt)) + " (ЧЛБ)</div>" +
+      '<img class="bigphoto" loading="lazy" src="' + E(p.data) + '" alt="">';
+  });
+  return wrap(h + closeBtn("Закрыть"));
 }
 
 function warnModal() {

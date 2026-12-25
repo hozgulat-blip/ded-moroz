@@ -18,6 +18,8 @@ import {
   toast,
   compressImage,
   HINT_COST,
+  choreStatus,
+  mskDay,
 } from "./ui.js";
 
 // ---------- Куда рисуем ----------
@@ -75,6 +77,7 @@ function msg(e) {
   if (e && e.friendly) return e.message;
   const c = String((e && (e.code || e.message)) || e);
   if (/permission/i.test(c)) return "Нет доступа (проверьте правила Firestore)";
+  if (/taken/.test(c)) return "Это дело уже заняли";
   if (/not-enough/.test(c)) return "Не хватает снежинок ❄";
   if (/already/.test(c)) return "Это уже сделано";
   if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return "Неверный пароль";
@@ -111,6 +114,8 @@ let lastSig = "";
 function phaseSig(t) {
   const day = dayOf(t);
   return (
+    mskDay(t) +
+    state.tasks.map(function (x) { return choreStatus(x, t)[0]; }).join("") +
     day +
     KIND_ORDER.map(function (k) {
       return phase(day, k, t)[0];
@@ -311,7 +316,18 @@ function fixWindows() {
   });
 }
 
+let cleaned = false;
+function cleanOldPhotos() {
+  if (cleaned || !state.user || state.user.role !== "santa" || !state.clockOk) return;
+  cleaned = true;
+  db.cleanPhotos().catch(function (e) {
+    cleaned = false;
+    console.warn("clean", e);
+  });
+}
+
 function afterData() {
+  cleanOldPhotos();
   fixWindows();
   checkPenalties();
   checkNotices();
@@ -613,11 +629,44 @@ const actions = {
       setState({ drafts: d });
     }, "Отправлено на проверку ✅");
   },
-  doTask: function (el) {
-    const id = el.dataset.id;
+  openHistory: function () {
+    return run(async function () {
+      await db.cleanPhotos();
+      const ph = await db.getAll("photos");
+      ph.sort(function (a, b) {
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
+      setState({ modal: { type: "history", photos: ph } });
+      return false;
+    });
+  },
+  openChoreReview: function (el) {
+    const t = findById(state.tasks, el.dataset.id);
+    if (!t) return;
+    return run(async function () {
+      const ph = await db.getAll("photos", [["taskId", "==", t.id]]);
+      setState({
+        modal: {
+          type: "choreReview",
+          title: t.title || t.name,
+          photos: ph.filter(function (p) { return p.runId === t.startedAt; }).sort(function (a, b) { return a.createdAt - b.createdAt; }),
+        },
+      });
+      return false;
+    });
+  },
+  freeChore: function (el) {
+    const t = findById(state.tasks, el.dataset.id);
+    if (!t) return;
     return run(function () {
-      return db.updateDoc("tasks", id, { status: "wait", doneBy: state.user.id });
-    }, "Отправлено на проверку ✅");
+      return db.rejectTask(t);
+    }, "Дело снова свободно");
+  },
+  readAppIdea: function (el) {
+    if (!confirm("Убрать это предложение из списка?")) return;
+    return run(function () {
+      return db.deleteDoc("ideas", el.dataset.id);
+    }, "Убрано");
   },
   newIdea: function () {
     setState({ modal: { type: "idea" } });
@@ -832,6 +881,15 @@ document.addEventListener("change", function (e) {
 
 // ---------- Формы (data-form) ----------
 const forms = {
+  appIdea: function (f, data) {
+    const text = String(data.get("name") || "").trim();
+    if (!text) return;
+    return run(async function () {
+      await db.addDoc("ideas", { type: "app", userId: state.user.id, name: text, status: "wait", createdAt: now() });
+      delete kept.app_idea;
+      f.reset();
+    }, "Отправлено Деду Морозу 💌");
+  },
   streak: function (f, data) {
     const amounts = String(data.get("amounts") || "").split(/[,;\s]+/).filter(Boolean).map(Number);
     if (!amounts.length || amounts.some(function (n) { return !(n >= 0) || !Number.isInteger(n); })) {
@@ -1009,6 +1067,29 @@ const forms = {
     }, "Баланс изменён");
   },
 };
+
+document.addEventListener("change", function (e) {
+  const el = e.target;
+  if (!el || !el.dataset || !el.dataset.chore || !el.files || !el.files[0]) return;
+  const id = el.dataset.chore;
+  const file = el.files[0];
+  const step = el.dataset.step;
+  el.value = "";
+  const t = findById(state.tasks, id);
+  if (!t) return;
+  run(async function () {
+    const photo = await compressImage(file);
+    if (step === "before") {
+      await db.claimTask(id, state.user.id, photo);
+      toast("Дело твоё! Теперь сделай и сфоткай «после»");
+    } else {
+      if (!confirm("Отправить фото «после» на проверку?")) return false;
+      await db.finishTask(t, state.user.id, photo);
+      toast("Отправлено на проверку ✅");
+    }
+    return false;
+  });
+});
 
 document.addEventListener("submit", function (e) {
   const f = e.target && e.target.closest ? e.target.closest("[data-form]") : null;

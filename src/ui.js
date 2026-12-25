@@ -52,6 +52,21 @@ export function addDays(day, n) {
   return dayOf(dayStart(day) + n * DAY_MS + 12 * HOUR);
 }
 
+// Сутки по Москве: прошедшие дни скрываются и дела освобождаются в 00:00 МСК
+export function mskDay(ms) {
+  return dayOf(ms - 2 * HOUR);
+}
+export function nextMskMidnight(ms) {
+  return Date.parse(addDays(mskDay(ms), 1) + "T00:00:00+03:00");
+}
+
+// Постоянное дело: "new" свободно, "doing" занято, "wait" на проверке, "ok" сделано сегодня
+export function choreStatus(task, t) {
+  const s = task.status || "new";
+  if ((s === "doing" || s === "ok") && (task.freeAt || 0) <= t) return "new";
+  return s;
+}
+
 // ---------- Блоки дня ----------
 export const KINDS = {
   test: { name: "Тест", emoji: "📝", from: 8, to: 15, unit: "Вопросов" },

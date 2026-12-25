@@ -26,7 +26,7 @@ import {
   deleteField,
 } from "firebase/firestore";
 import { firebaseConfig } from "../config.js";
-import { HINT_COST, PENALTY, now } from "../ui.js";
+import { HINT_COST, PENALTY, now, choreStatus, nextMskMidnight } from "../ui.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -221,7 +221,28 @@ export function refundOrder(order) {
   });
 }
 
-// ---------- Постоянные дела (старые три) ----------
+// ---------- Постоянные дела ----------
+function choreRun(t, data, phase) {
+  return { taskId: t.id, userId: t.userId, runId: t.runId, title: t.title, phase: phase, data: data, createdAt: now() };
+}
+// Фото "до": дело занимает тот, кто успел первым
+export function claimTask(taskId, userId, photo) {
+  return runTransaction(db, async function (tx) {
+    const tRef = ref("tasks", taskId);
+    const s = await tx.get(tRef);
+    if (!s.exists() || choreStatus(s.data(), now()) !== "new") throw new Error("taken");
+    const runId = now();
+    tx.update(tRef, { status: "doing", doneBy: userId, startedAt: runId, freeAt: nextMskMidnight(runId) });
+    tx.set(ref("photos", newId("photos")), choreRun({ id: taskId, userId: userId, runId: runId, title: s.data().title || "" }, photo, "before"));
+  });
+}
+// Фото "после": отправка на проверку
+export function finishTask(task, userId, photo) {
+  const b = writeBatch(db);
+  b.set(ref("photos", newId("photos")), choreRun({ id: task.id, userId: userId, runId: task.startedAt, title: task.title || "" }, photo, "after"));
+  b.update(ref("tasks", task.id), { status: "wait" });
+  return b.commit();
+}
 export function approveTask(task) {
   return runTransaction(db, async function (tx) {
     const tRef = ref("tasks", task.id);
@@ -232,11 +253,19 @@ export function approveTask(task) {
     const u = await tx.get(uRef);
     const bal = u.exists() ? Number(u.data().balance) || 0 : 0;
     tx.set(uRef, { balance: bal + Number(t.data().reward || 0) }, { merge: true });
-    tx.update(tRef, { status: "new", doneBy: null });
+    // сделано сегодня: занято до 00:00 МСК; за прошлый день: сразу свободно
+    if ((t.data().freeAt || 0) > now()) tx.update(tRef, { status: "ok" });
+    else tx.update(tRef, { status: "new", doneBy: null });
   });
 }
 export function rejectTask(task) {
   return fsUpdate(ref("tasks", task.id), { status: "new", doneBy: null });
+}
+
+// Фото старше недели удаляются
+export async function cleanPhotos() {
+  const old = await getDocs(makeQuery("photos", [["createdAt", "<", now() - 7 * 86400000]]));
+  for (const p of old.docs) await fsDelete(p.ref);
 }
 
 // ---------- Тесты, задания, викторины ----------
