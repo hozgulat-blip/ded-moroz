@@ -154,8 +154,13 @@ function loginView() {
 function header() {
   var u = state.user;
   var santa = u.role === "santa";
+  var initial = String(u.name || "?").trim().charAt(0).toUpperCase();
   return '<header class="top">' +
-    '<div class="hello">' + (santa ? "🎅 " : "❄️ ") + E(u.name) + "</div>" +
+    '<div class="ava' + (santa ? " santa" : "") + '">' + (santa ? "🎅" : E(initial)) + "</div>" +
+    '<div class="who-box">' +
+      '<div class="hello">' + (santa ? "Дед Мороз" : E(u.name)) + "</div>" +
+      '<div class="hello-sub">' + (santa ? "режим Деда Мороза" : "снежинки и подарки") + "</div>" +
+    "</div>" +
     (santa ? "" : '<div class="bal">❄ ' + userBalance(u.id) + "</div>") +
     '<button class="icon" data-action="logout">Выйти</button>' +
     "</header>";
@@ -268,7 +273,7 @@ function blockHtml(uid, day, kind) {
   var t = now();
   var ph = phase(day, kind, t);
   var w = blockWindow(day, kind);
-  var h = '<section class="block bl-' + kind + '"><div class="block-head"><span class="bk">' + k.emoji + " " + E(k.name) +
+  var h = '<section class="block bl-' + kind + '"><div class="block-head"><span class="bk"><span class="em">' + k.emoji + "</span>" + E(k.name) +
     '</span><span class="bt">' + E(windowText(kind)) + "</span></div>";
 
   if (!its.length) {
@@ -278,12 +283,14 @@ function blockHtml(uid, day, kind) {
 
   var started = isStarted(uid, day, kind, its);
   if (ph === "before") {
-    h += '<div class="note">' + E(k.unit) + ": " + its.length + ". Откроется через " + countdown(w.opensAt) + "</div>";
+    h += '<div class="timerline"><span class="tlabel">Откроется через</span>' + countdown(w.opensAt) + "</div>";
+    h += '<div class="note">' + E(k.unit) + ": " + its.length + "</div>";
   } else if (ph === "open" && !started) {
-    h += '<div class="note">' + E(k.unit) + ": " + its.length + ". Закроется через " + countdown(w.closesAt) + "</div>";
-    h += '<button class="btn big" data-action="startBlock" data-day="' + E(day) + '" data-kind="' + E(kind) + '">Начать</button>';
+    h += '<div class="ctarow"><div class="timerline"><span class="tlabel">Закроется через</span>' + countdown(w.closesAt) +
+      '</div><button class="btn" data-action="startBlock" data-day="' + E(day) + '" data-kind="' + E(kind) + '">Начать →</button></div>';
+    h += '<div class="note">' + E(k.unit) + ": " + its.length + "</div>";
   } else if (ph === "open" && started) {
-    h += '<div class="note">Закроется через ' + countdown(w.closesAt) + "</div>";
+    h += '<div class="timerline small"><span class="tlabel">Осталось</span>' + countdown(w.closesAt) + "</div>";
     its.forEach(function (it) { h += itemCard(it, true); });
   } else if (started) {
     its.forEach(function (it) { h += itemCard(it, false); });
@@ -554,7 +561,7 @@ function santaTasks() {
     KIND_ORDER.forEach(function (kind) {
       var k = KINDS[kind];
       var its = itemsAt(d, kind);
-      h += '<div class="block bl-' + kind + '"><div class="block-head"><span class="bk">' + k.emoji + " " + E(k.name) + '</span><span class="bt">ЧЛБ ' + E(windowText(kind)) + "</span>" +
+      h += '<div class="block bl-' + kind + '"><div class="block-head"><span class="bk"><span class="em">' + k.emoji + "</span>" + E(k.name) + '</span><span class="bt">ЧЛБ ' + E(windowText(kind)) + "</span>" +
         '<button class="icon" data-action="newItem" data-day="' + E(d) + '" data-kind="' + E(kind) + '">＋</button></div>' +
         '<div class="note">МСК ' + E(mskWindowText(kind)) + "</div>";
       if (!its.length) h += '<div class="note">Пусто</div>';
