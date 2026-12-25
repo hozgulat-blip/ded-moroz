@@ -422,7 +422,7 @@ function sisterGifts() {
         '<div class="note">' + E(g.price) + " ❄" + (can ? "" : " · не хватает " + ((g.price || 0) - bal) + " ❄") + "</div></div>" +
         '<button class="btn small" data-action="orderGift" data-id="' + E(g.id) + '"' + (can ? "" : " disabled") + ">Заказать</button></div>";
     } else {
-      h += '<div class="card giftrow"><div class="grow"><b>🎁 ???</b><div class="note">Цена: ???</div></div></div>';
+      h += '<div class="card giftrow"><div class="grow"><b>🎁 ???</b><div class="note">Цена: ' + E(g.price) + " ❄</div></div></div>";
     }
   });
 
