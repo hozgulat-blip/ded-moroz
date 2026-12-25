@@ -142,6 +142,19 @@ export function adjustBalance(userId, delta) {
   });
 }
 
+// ---------- Бонус за серию (выдаёт только Дед Мороз, один раз за день) ----------
+export function giveStreakBonus(userId, day, amount) {
+  return runTransaction(db, async function (tx) {
+    const r = ref("users", userId);
+    const s = await tx.get(r);
+    const data = s.exists() ? s.data() : {};
+    const bonuses = Object.assign({}, data.bonuses);
+    if (bonuses[day] !== undefined) throw new Error("already");
+    bonuses[day] = amount;
+    tx.set(r, { balance: (Number(data.balance) || 0) + amount, bonuses: bonuses }, { merge: true });
+  });
+}
+
 // ---------- Подарки и идеи ----------
 export async function saveGift(g) {
   const id = g.id || newId("gifts");

@@ -3,6 +3,6 @@
   "appName": "Дед Мороз",
   "webDir": "dist",
   "android": {
-    "backgroundColor": "#0b1d3a"
+    "backgroundColor": "#2a0f5e"
   }
 }

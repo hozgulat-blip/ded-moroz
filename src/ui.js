@@ -54,8 +54,8 @@ export function addDays(day, n) {
 
 // ---------- Блоки дня ----------
 export const KINDS = {
-  test: { name: "Тест", emoji: "📝", from: 10, to: 13, unit: "Вопросов" },
-  task: { name: "Задание", emoji: "📸", from: 13, to: 20, unit: "Заданий" },
+  test: { name: "Тест", emoji: "📝", from: 8, to: 15, unit: "Вопросов" },
+  task: { name: "Задание", emoji: "📸", from: 15, to: 20, unit: "Заданий" },
   quiz: { name: "Викторина", emoji: "🎯", from: 20, to: 24, unit: "Вопросов" },
 };
 export const KIND_ORDER = ["test", "task", "quiz"];

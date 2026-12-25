@@ -53,6 +53,7 @@ function emptyState() {
     clockOk: false,
     modal: null,
     error: "",
+    streakAmounts: null,
   };
 }
 
@@ -293,7 +294,25 @@ function loadHints() {
   });
 }
 
+// Задания, созданные по старому расписанию, переводим на новое (делает Дед Мороз)
+const windowFixed = new Set();
+function fixWindows() {
+  const u = state.user;
+  if (!u || u.role !== "santa" || !state.clockOk) return;
+  state.items.forEach(function (it) {
+    if (!KINDS[it.kind] || !it.day || (it.status || "new") !== "new" || windowFixed.has(it.id)) return;
+    const w = blockWindow(it.day, it.kind);
+    if (w.closesAt <= now() || (it.opensAt === w.opensAt && it.closesAt === w.closesAt)) return;
+    windowFixed.add(it.id);
+    db.updateDoc("items", it.id, { opensAt: w.opensAt, closesAt: w.closesAt }).catch(function (e) {
+      windowFixed.delete(it.id);
+      console.warn("window", e);
+    });
+  });
+}
+
 function afterData() {
+  fixWindows();
   checkPenalties();
   checkNotices();
   loadHints();
@@ -417,6 +436,18 @@ function startSession(user, uid) {
           : { open: false, opensAt: null, openedAt: null };
         setState({ shop: shop });
         refreshShop();
+      },
+      function (err) {
+        onWatchError("config", err);
+      }
+    )
+  );
+  unsubs.push(
+    db.watchDoc(
+      "config",
+      "streak",
+      function (d) {
+        setState({ streakAmounts: d && d.amounts ? d.amounts : null });
       },
       function (err) {
         onWatchError("config", err);
@@ -608,6 +639,18 @@ const actions = {
   },
 
   // Дед Мороз
+  giveBonus: function (el) {
+    const uid = el.dataset.uid;
+    const day = el.dataset.day;
+    const amount = Math.floor(Number(kept["bonus_" + uid + "_" + day] ?? el.dataset.def));
+    if (!(amount >= 0)) {
+      toast("Введите число от 0");
+      return;
+    }
+    return run(function () {
+      return db.giveStreakBonus(uid, day, amount);
+    }, "Бонус выдан 🔥");
+  },
   reviewTest: function (el) {
     const id = el.dataset.id;
     const ok = el.dataset.ok === "1";
@@ -789,6 +832,17 @@ document.addEventListener("change", function (e) {
 
 // ---------- Формы (data-form) ----------
 const forms = {
+  streak: function (f, data) {
+    const amounts = String(data.get("amounts") || "").split(/[,;\s]+/).filter(Boolean).map(Number);
+    if (!amounts.length || amounts.some(function (n) { return !(n >= 0) || !Number.isInteger(n); })) {
+      toast("Введите целые числа через запятую");
+      return;
+    }
+    return run(async function () {
+      await db.setDoc("config", "streak", { amounts: amounts });
+      delete kept.streak_amounts;
+    }, "Сохранено ✅");
+  },
   login: function (f, fd) {
     return run(async function () {
       const who = String(fd.get("who") || "");

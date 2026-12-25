@@ -1,6 +1,8 @@
 // src/views.js - весь внешний вид приложения (только HTML-текст, без логики)
 import { state } from "./state.js";
 import { SISTERS } from "./config.js";
+import { streakInfo, bonusFor, DEFAULT_BONUSES } from "./streak.js";
+import { art } from "./art.js";
 import { now, dayOf, addDays, KINDS, KIND_ORDER, blockWindow, phase, windowText, esc, HINT_COST, PENALTY } from "./ui.js";
 
 var TZ = "Asia/Yekaterinburg";
@@ -114,7 +116,7 @@ function errBox() {
 /* ---------- главный вход ---------- */
 export function renderApp() {
   if (!state.ready) {
-    return '<div class="center"><div class="logo">❄️</div><div class="muted">Загрузка…</div></div>';
+    return '<div class="center">' + art.gift + '<div class="muted">Загрузка…</div></div>';
   }
   if (!state.user) { return loginView(); }
   var santa = state.user.role === "santa";
@@ -138,7 +140,7 @@ function loginView() {
   SISTERS.forEach(function (s) { opts += '<option value="' + E(s.id) + '">' + E(s.name) + "</option>"; });
   opts += '<option value="santa">Дед Мороз</option>';
   return '<div class="center login">' +
-    '<div class="logo">🎅❄️</div>' +
+    '' + art.santa + '' +
     "<h1>Дед Мороз</h1>" +
     '<p class="muted">Кто ты?</p>' +
     '<form data-form="login" class="card">' +
@@ -169,7 +171,7 @@ function tabbar() {
   tabs.forEach(function (t) {
     var badge = "";
     if (santa && t[0] === "check") {
-      var n = pendingCount();
+      var n = pendingCount() + (bonusCards().match(/card bonus/g) || []).length;
       if (n > 0) badge = '<i class="badge">' + n + "</i>";
     }
     h += '<button class="tab' + (cur === t[0] ? " on" : "") + '" data-action="tab" data-tab="' + t[0] + '">' +
@@ -186,6 +188,7 @@ function sisterToday() {
   var h = '<div class="clockbar">🕒 Время Челябинска: <b data-clock>' + clockText(t) + "</b>" +
     (state.clockOk ? "" : ' <span class="muted">(сверяем часы…)</span>') + "</div>";
 
+  h += streakCard(uid);
   KIND_ORDER.forEach(function (kind) { h += blockHtml(uid, today, kind); });
 
   var days = {};
@@ -219,13 +222,51 @@ function sisterToday() {
   return h;
 }
 
+function daysWord(n) {
+  var a = n % 10, b = n % 100;
+  if (a === 1 && b !== 11) return "день";
+  if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return "дня";
+  return "дней";
+}
+function streakCard(uid) {
+  var info = streakInfo(list(state.items), uid, now());
+  var u = byId(list(state.users), uid) || {};
+  var got = u.bonuses || {};
+  var next = info.count + 1;
+  var h = '<div class="streak"><div class="flame">🔥</div><div class="grow"><div class="snum">' + info.count + " " + daysWord(info.count) + " подряд</div>" +
+    '<div class="sline">Сделай всё на отлично: за ' + next + "-й день бонус +" + bonusFor(state.streakAmounts, next) + " ❄</div>";
+  var dots = "";
+  for (var i = 1; i <= 7; i++) dots += '<i class="' + (i <= info.count ? "lit" : "") + '">' + i + "</i>";
+  h += '<div class="dots">' + dots + "</div>";
+  var last = Object.keys(got).sort().pop();
+  if (last) h += '<div class="sline">Последний бонус: +' + E(got[last]) + " ❄ (" + E(dayLabel(last)) + ")</div>";
+  return h + "</div></div>";
+}
+function bonusCards() {
+  var h = "";
+  SISTERS.forEach(function (s) {
+    var u = byId(list(state.users), s.id);
+    if (!u) return;
+    var got = u.bonuses || {};
+    streakInfo(list(state.items), s.id, now()).perfect.forEach(function (p) {
+      var def = bonusFor(state.streakAmounts, p.n);
+      if (got[p.day] !== undefined || def <= 0) return;
+      var key = "bonus_" + s.id + "_" + p.day;
+      h += '<div class="card bonus"><div class="note">🔥 Серия: ' + E(s.name) + "</div><b>" + p.n + "-й идеальный день подряд · " + E(dayLabel(p.day)) + "</b>" +
+        '<div class="row"><input type="number" min="0" step="1" value="' + def + '" data-keep="' + E(key) + '">' +
+        '<button class="btn small" data-action="giveBonus" data-uid="' + E(s.id) + '" data-day="' + E(p.day) + '" data-def="' + def + '">Выдать бонус</button></div></div>';
+    });
+  });
+  return h;
+}
+
 function blockHtml(uid, day, kind) {
   var k = KINDS[kind];
   var its = itemsOf(uid, day, kind);
   var t = now();
   var ph = phase(day, kind, t);
   var w = blockWindow(day, kind);
-  var h = '<section class="block"><div class="block-head"><span class="bk">' + k.emoji + " " + E(k.name) +
+  var h = '<section class="block bl-' + kind + '"><div class="block-head"><span class="bk">' + k.emoji + " " + E(k.name) +
     '</span><span class="bt">' + E(windowText(kind)) + "</span></div>";
 
   if (!its.length) {
@@ -355,7 +396,7 @@ function sisterGifts() {
   var uid = state.user.id;
   var sh = state.shop || {};
   var bal = userBalance(uid);
-  var h = "";
+  var h = '<div class="hero">' + art.gift + "<h2>Магазин подарков</h2></div>";
   if (state.shopOpen) {
     h += '<div class="card"><div class="tag ok">🟢 Магазин открыт</div></div>';
   } else {
@@ -414,8 +455,8 @@ function sisterOrders() {
 
 /* ---------- ДЕД МОРОЗ: Проверка ---------- */
 function santaCheck() {
-  var h = "";
-  var count = 0;
+  var h = bonusCards();
+  var count = h ? 1 : 0;
 
   list(state.ideas).filter(function (i) { return i.status === "wait"; }).sort(byCreated).forEach(function (i) {
     count++;
@@ -501,7 +542,7 @@ function santaTasks() {
     KIND_ORDER.forEach(function (kind) {
       var k = KINDS[kind];
       var its = itemsAt(d, kind);
-      h += '<div class="block"><div class="block-head"><span class="bk">' + k.emoji + " " + E(k.name) + '</span><span class="bt">ЧЛБ ' + E(windowText(kind)) + "</span>" +
+      h += '<div class="block bl-' + kind + '"><div class="block-head"><span class="bk">' + k.emoji + " " + E(k.name) + '</span><span class="bt">ЧЛБ ' + E(windowText(kind)) + "</span>" +
         '<button class="icon" data-action="newItem" data-day="' + E(d) + '" data-kind="' + E(kind) + '">＋</button></div>' +
         '<div class="note">МСК ' + E(mskWindowText(kind)) + "</div>";
       if (!its.length) h += '<div class="note">Пусто</div>';
@@ -582,6 +623,10 @@ function santaSisters() {
     h += '<div class="card giftrow"><div class="grow"><b>' + E(s.name) + '</b><div class="note">Баланс: ❄ ' + userBalance(s.id) + "</div></div>" +
       '<button class="btn small" data-action="openBalance" data-id="' + E(s.id) + '">Изменить</button></div>';
   });
+  var amounts = state.streakAmounts || DEFAULT_BONUSES;
+  h += '<h3 class="sec">Бонусы за серию</h3><div class="card"><div class="note">Сколько ❄ давать за 1-й, 2-й, 3-й… идеальный день подряд. Через запятую. Последнее число действует и дальше.</div>' +
+    '<form data-form="streak"><input type="text" name="amounts" inputmode="decimal" required value="' + E(amounts.join(", ")) + '" data-keep="streak_amounts">' +
+    '<button class="btn small" type="submit">Сохранить</button></form></div>';
   h += '<h3 class="sec">Последние штрафы</h3>';
   var pens = list(state.penalties).sort(byCreated).reverse().slice(0, 10);
   if (!pens.length) h += '<div class="note">Штрафов нет.</div>';

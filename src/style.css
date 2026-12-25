@@ -1,16 +1,16 @@
-/* src/style.css - внешний вид приложения (тёмная новогодняя тема) */
+/* src/style.css - яркая молодёжная новогодняя тема */
 :root {
-  --bg: #0e1726;
-  --card: #17233a;
-  --card2: #1f2f4d;
-  --line: #2c3f63;
-  --text: #eef3ff;
-  --muted: #93a4c6;
-  --accent: #4aa8ff;
-  --accent2: #8b7bff;
-  --ok: #3ecf8e;
-  --warn: #ffb84a;
-  --bad: #ff6b6b;
+  --bg: #2a0f5e;
+  --card: rgba(255, 255, 255, 0.1);
+  --card2: rgba(255, 255, 255, 0.14);
+  --line: rgba(255, 255, 255, 0.22);
+  --text: #ffffff;
+  --muted: #d6c8ff;
+  --accent: #ff2e7e;
+  --accent2: #8b3dff;
+  --ok: #4dffb4;
+  --warn: #ffd60a;
+  --bad: #ff5c6c;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -352,3 +352,62 @@ form[data-kind="quiz"] .k-test { display: none; }
   font-size: 14px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
+
+/* ========== яркое оформление ========== */
+body {
+  background:
+    radial-gradient(circle at 0% 0%, rgba(255, 46, 126, 0.65), transparent 45%),
+    radial-gradient(circle at 100% 30%, rgba(0, 194, 255, 0.55), transparent 45%),
+    radial-gradient(circle at 20% 100%, rgba(255, 138, 0, 0.45), transparent 45%),
+    var(--bg);
+  background-attachment: fixed;
+  font-family: "Nunito", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+#app { position: relative; z-index: 1; }
+.snow { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.snow i { position: absolute; top: -20px; font-style: normal; opacity: 0.55; animation: fall linear infinite; }
+@keyframes fall { to { transform: translate(30px, 110vh) rotate(360deg); } }
+.art { width: 140px; height: 140px; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.35)); }
+h1 { font-size: 34px; font-weight: 900; }
+
+select option { background: #3b1a7a; }
+.btn { border-radius: 999px; font-weight: 800; box-shadow: 0 6px 16px rgba(255, 46, 126, 0.35); }
+.btn.ghost { box-shadow: none; }
+.card, .block { border-radius: 22px; box-shadow: 0 8px 22px rgba(20, 0, 60, 0.25); }
+.qcard { border-radius: 18px; }
+
+.top { background: linear-gradient(100deg, #ff2e7e, #8b3dff 60%, #00a8ff); border: 0; border-radius: 0 0 24px 24px; }
+.top .icon { border-color: rgba(255, 255, 255, 0.6); }
+.bal { background: #ffd60a; color: #3b0a5e; font-size: 17px; }
+.tabbar { background: #1d0a45; border-radius: 24px 24px 0 0; }
+.tab.on { color: var(--warn); }
+.tab.on span { transform: scale(1.25); }
+.clockbar { border-radius: 999px; text-align: center; }
+
+.block.bl-test { background: linear-gradient(135deg, #0077e6, #5b2fd6); }
+.block.bl-task { background: linear-gradient(135deg, #e0491f, #c9186f); }
+.block.bl-quiz { background: linear-gradient(135deg, #8b1fd1, #3a1c9e); }
+.card .block { background-color: transparent; }
+.block .note, .block .bt { color: #fff; opacity: 0.9; }
+.block .btn.big { background: #fff; color: #3b0a5e; }
+.block .note.bad { background: rgba(0, 0, 0, 0.3); border-radius: 10px; padding: 6px 10px; color: #ffd0d0; }
+.bk { font-size: 20px; font-weight: 900; }
+
+.streak {
+  display: flex; gap: 12px; align-items: center;
+  background: linear-gradient(120deg, #ff8a00, #ff2e7e);
+  border-radius: 24px; padding: 16px; margin: 10px 0;
+  box-shadow: 0 10px 26px rgba(255, 90, 40, 0.45);
+}
+.flame { font-size: 54px; animation: flame 1.6s ease-in-out infinite alternate; }
+@keyframes flame { to { transform: scale(1.15) rotate(6deg); } }
+.snum { font-size: 24px; font-weight: 900; }
+.sline { font-size: 14px; margin-top: 2px; }
+.dots { display: flex; gap: 5px; margin-top: 8px; }
+.dots i { width: 26px; height: 26px; border-radius: 50%; background: rgba(0, 0, 0, 0.22); font-style: normal; font-size: 12px; display: flex; align-items: center; justify-content: center; }
+.dots i.lit { background: #ffd60a; color: #3b0a5e; font-weight: 900; }
+.card.bonus { background: linear-gradient(120deg, #c85a00, #c9186f); }
+.card.bonus .note { color: #fff; }
+.hero { text-align: center; }
+.modal { background: #3b1a7a; border-radius: 26px; }
+.sec { color: var(--warn); }
