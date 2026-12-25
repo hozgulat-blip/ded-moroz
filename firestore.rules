@@ -155,6 +155,90 @@ service cloud.firestore {
     }
     function itemPhoto() {
       return 'itemId' in request.resource.data
+        && get(/databases/$(database)/documents/items/$(request.resource.data.itemId)).data.userId == myId()
+        && get(/databases/$(database)/documents/items/$(request.resource.data.itemId)).data.kind == 'task'
+        && get(/databases/$(database)/documents/items/$(request.resource.data.itemId)).data.get('status', 'new') == 'new';
+    }
+
+    // ---------- коллекции ----------
+    match /users/{userId} {
+      allow read: if signedIn();
+      allow create: if isSanta() || (isSister() && userId == myId() && request.resource.data.get('balance', 0) == 0);
+      allow delete: if isSanta();
+      allow update: if isSanta() || (isSister() && userId == myId() && sisterBalance());
+    }
+
+    match /config/{docId} {
+      allow read: if signedIn();
+      allow write: if isSanta();
+    }
+
+    match /clock/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /tasks/{taskId} {
+      allow read: if signedIn();
+      allow create, delete: if isSanta();
+      allow update: if isSanta() || (isSister() && (choreClaim() || choreFinish()));
+    }
+
+    match /gifts/{giftId} {
+      allow read: if signedIn();
+      allow write: if isSanta();
+    }
+
+    match /giftSecrets/{giftId} {
+      allow read: if isSanta() || (isSister() && shopOpen());
+      allow write: if isSanta();
+    }
+
+    match /orders/{orderId} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow create: if isSanta() || (
+        isSister()
+        && shopOpen()
+        && request.resource.data.userId == myId()
+        && request.resource.data.status == 'new'
+        && exists(/databases/$(database)/documents/gifts/$(request.resource.data.giftId))
+        && request.resource.data.price == get(/databases/$(database)/documents/gifts/$(request.resource.data.giftId)).data.price
+      );
+      allow update, delete: if isSanta();
+    }
+
+    match /ideas/{ideaId} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow create: if isSanta() || (
+        isSister()
+        && request.resource.data.userId == myId()
+        && request.resource.data.status == 'wait'
+      );
+      allow update, delete: if isSanta();
+    }
+
+    match /items/{itemId} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow create, delete: if isSanta();
+      allow update: if isSanta() || sisterItemUpdate();
+    }
+
+    match /hints/{itemId} {
+      allow read: if isSanta() || (
+        isSister()
+        && exists(/databases/$(database)/documents/items/$(itemId))
+        && get(/databases/$(database)/documents/items/$(itemId)).data.userId == myId()
+        && get(/databases/$(database)/documents/items/$(itemId)).data.get('hintBought', false) == true
+      );
+      allow write: if isSanta();
+    }
+
+    match /photos/{photoId} {
+      allow read: if isSanta() || (isSister() && resource.data.userId == myId());
+      allow create: if isSanta() || (
+        isSister()
+        && request.resource.data.userId == myId()
+        && request.resource.data.data is string
+        && request.resource.data.data.size() <= 700000
         && (itemPhoto() || chorePhoto())
       );
       allow update, delete: if isSanta();
