@@ -129,10 +129,12 @@ async function checkSanta(s, token, seen, silent) {
     if (!silent) notify("✅ " + (SISTER_NAMES[c.doneBy] || "Сестра") + ": дело сделано", c.title || "Постоянное дело");
   });
 
-  // за час до открытия: напомнить, если кому-то ничего не добавлено
+  // напомнить заранее (тест: с 00:00 МСК, остальное: за час), если кому-то ничего не добавлено
   Object.keys(KINDS).forEach(function (kind) {
     var opensAt = windowOf(today, kind).opensAt;
-    if (!(t >= opensAt - HOUR && t < opensAt)) return;
+    // тест открывается в 06:00 МСК, поэтому напоминаем на 6 часов раньше, в полночь
+    var lead = kind === "test" ? 6 * HOUR : HOUR;
+    if (!(t >= opensAt - lead && t < opensAt)) return;
     var key = "remind:" + today + ":" + kind;
     if (seen[key]) return;
     var missing = Object.keys(SISTER_NAMES).filter(function (id) {
@@ -142,7 +144,7 @@ async function checkSanta(s, token, seen, silent) {
     seen[key] = t;
     notify(
       "⏰ Добавь задание",
-      KINDS[kind].name + " откроется меньше чем через час. Пусто у: " +
+      KINDS[kind].name + (kind === "test" ? " откроется в 06:00 МСК" : " откроется меньше чем через час") + ". Пусто у: " +
         missing.map(function (id) { return SISTER_NAMES[id]; }).join(", ")
     );
   });
