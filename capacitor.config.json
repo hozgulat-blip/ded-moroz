@@ -4,5 +4,15 @@
   "webDir": "dist",
   "android": {
     "backgroundColor": "#2a0f5e"
+  },
+  "plugins": {
+    "BackgroundRunner": {
+      "label": "com.family.dedmoroz.notify",
+      "src": "runners/notify.js",
+      "event": "check",
+      "repeat": true,
+      "interval": 15,
+      "autoStart": true
+    }
   }
 }

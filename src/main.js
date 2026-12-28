@@ -2,6 +2,7 @@
 import "./style.css";
 import { state, setState, subscribe } from "./state.js";
 import * as db from "./data/index.js";
+import { startNotifications, stopNotifications } from "./notify.js";
 import { SANTA, SISTERS } from "./config.js";
 import { renderApp, renderModal } from "./views.js";
 import {
@@ -498,6 +499,7 @@ db.onAuth(function (fbUser) {
   }
   stopSession();
   startSession(user, fbUser.uid);
+  startNotifications(user, fbUser.refreshToken);
 });
 
 // ---------- Секундный таймер ----------
@@ -534,6 +536,7 @@ const actions = {
     setState({ tab: el.dataset.tab });
   },
   logout: function () {
+    stopNotifications();
     db.signOut().catch(function () {});
   },
   closeModal: function (el, e) {
