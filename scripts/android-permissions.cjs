@@ -27,3 +27,7 @@ if (fs.existsSync(lib) && fs.existsSync(app)) {
     fs.writeFileSync(app, a + `\ndependencies {\n    implementation files('../../node_modules/@capacitor/background-runner/android/${aar}')\n}\n`);
   }
 }
+
+// Иконка приложения
+const res = "android/app/src/main/res";
+if (fs.existsSync(res)) fs.cpSync("resources/android", res, { recursive: true });
