@@ -549,10 +549,14 @@ function santaTasks() {
   var set = {};
   set[today] = 1;
   set[addDays(today, 1)] = 1;
-  var from = mskDay(now());
+  // прошедшие дни остаются в панели ещё 2 суток
+  var from = addDays(today, -2);
   list(state.items).forEach(function (it) { if (it.day && it.day >= from) set[it.day] = 1; });
-  var days = Object.keys(set).sort().filter(function (d) { return d !== today; });
-  days.unshift(today);
+  // порядок: сегодня (всегда сверху), потом будущие, потом прошедшие
+  var all = Object.keys(set).sort();
+  var days = [today]
+    .concat(all.filter(function (d) { return d > today; }))
+    .concat(all.filter(function (d) { return d < today; }).reverse());
 
   var h = '<div class="row"><button class="btn" data-action="newItem" data-day="' + E(today) + '" data-kind="test">＋ Добавить на любую дату</button></div>';
   h += '<div class="note">Окна показаны по Челябинску (ЧЛБ) и по Москве (МСК).</div>';
